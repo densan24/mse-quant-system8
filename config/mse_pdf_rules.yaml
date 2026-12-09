@@ -1,0 +1,3 @@
+# Configurable extraction rules. Layout is UNVERIFIED against a real MSE PDF; adjust after inspecting one.
+row_regex: '^(?P<ticker>[A-Z]{2,8})\s+(?P<open>[\d,\.]+)\s+(?P<high>[\d,\.]+)\s+(?P<low>[\d,\.]+)\s+(?P<close>[\d,\.]+)\s+(?P<volume>[\d,]+)'
+numeric_fields: [open, high, low, close, volume]

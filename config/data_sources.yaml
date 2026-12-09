@@ -1,0 +1,11 @@
+# Only base domains are listed. Deep URLs (daily report PDFs, T-bill tables) are NOT filled in
+# because they could not be verified from the build sandbox (network blocked to these hosts).
+# Fill listing_url after confirming it in a browser, then set status: verified once a live fetch
+# + parse succeeds locally.
+sources:
+  mse_daily:      {base: "https://mse.co.mw", listing_url: null, status: unverified, rate_limit_s: 3}
+  mse_index:      {base: "https://mse.co.mw", listing_url: null, status: unverified, rate_limit_s: 3}
+  mse_announcements: {base: "https://mse.co.mw", listing_url: null, status: unverified, rate_limit_s: 3}
+  rbm_tbills:     {base: "https://www.rbm.mw", listing_url: null, status: unverified, rate_limit_s: 3}
+  rbm_inflation:  {base: "https://www.rbm.mw", listing_url: null, status: unverified, rate_limit_s: 3}
+  rbm_policy_rate: {base: "https://www.rbm.mw", listing_url: null, status: unverified, rate_limit_s: 3}

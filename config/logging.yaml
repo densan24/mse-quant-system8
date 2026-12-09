@@ -1,0 +1,3 @@
+level: INFO
+file: reports/mse_quant.log
+rotation: "10 MB"

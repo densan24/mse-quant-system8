@@ -1,0 +1,14 @@
+database:
+  path: data/database/mse.duckdb
+validation:
+  extreme_move_flag_pct: 0.15   # flag only, never auto-drop
+  active_counter_lookback_days: 30
+features:
+  horizon_days: 20
+model:
+  train_window_days: 756
+  purge_days: 20
+  retrain_interval_days: 20
+schedule:
+  time: "16:45"
+  timezone: "Africa/Blantyre"   # CAT

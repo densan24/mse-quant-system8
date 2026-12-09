@@ -1,0 +1,13 @@
+.env
+*.duckdb
+*.duckdb.wal
+data/raw/*
+data/archive/*
+data/database/*
+!data/**/.gitkeep
+__pycache__/
+.venv/
+.pytest_cache/
+.ruff_cache/
+exports/*
+!exports/.gitkeep

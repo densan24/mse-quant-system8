@@ -1,0 +1,9 @@
+# NOT VERIFIED. Rates are deliberately null: the system refuses to size trades until you fill them in
+# from your broker's schedule and official MSE/regulator fee notices. Rates are fractions (0.01 = 1%).
+brokerage_rate: null
+mse_levy_rate: null
+stamp_duty_rate: null
+other_rate: null
+min_fee_mwk: 0
+source: "TODO: cite broker schedule / notice and date"
+verified: false

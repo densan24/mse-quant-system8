@@ -1,0 +1,4 @@
+conservative: {max_equity: 0.45, min_tbill_cash: 0.55, risk_aversion: 5.0, max_weight: 0.15, min_trading_days_per_week: 3}
+moderate:     {max_equity: 0.75, min_tbill_cash: 0.25, risk_aversion: 2.0, max_weight: 0.25, min_trading_days_per_week: 2}
+aggressive:   {max_equity: 0.95, min_tbill_cash: 0.05, risk_aversion: 0.5, max_weight: 0.35, exit_volume_days: 10}
+sector_cap: 0.50

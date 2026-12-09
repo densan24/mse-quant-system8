@@ -1,0 +1,14 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -r requirements.txt && pip install pip-audit bandit
+      - run: ruff check src tests *.py
+      - run: PYTHONPATH=src pytest -q
+      - run: bandit -q -r src -ll
+      - run: pip-audit -r requirements.txt || true
