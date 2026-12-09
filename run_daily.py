@@ -87,7 +87,7 @@ def main() -> None:
     ap.add_argument("--once", action="store_true"); ap.add_argument("--schedule", action="store_true")
     ap.add_argument("--config", default="config/settings.yaml")
     a = ap.parse_args()
-    cfg = yaml.safe_load(open(a.config)  # noqa)
+    cfg = yaml.safe_load(Path(a.config).read_text())
     setup_logging()
     if a.schedule:
         while True:

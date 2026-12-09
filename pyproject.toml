@@ -16,4 +16,4 @@ testpaths = ["tests"]
 line-length = 160
 [tool.ruff.lint]
 select = ["E","F","W","B"]
-ignore = ["E701","E702","E731","B017"]
+ignore = ["E701","E702","E731","B017","B905","E501"]

@@ -76,7 +76,6 @@ def build_blotter(target_w: dict[str, float], prices: dict[str, float], holdings
         post[t] = cur + n
     if avail < -1e-6:
         raise RuntimeError("blotter exceeded cash")  # should be unreachable
-    eq_post = sum(post[t] * prices[t] for t in tickers if prices.get(t, 0) > 0)
     tbill = max(0.0, capital * (1 - sum(target_w.values())))
     tbill = min(tbill, max(avail, 0.0))
     if not costs.verified:

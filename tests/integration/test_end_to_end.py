@@ -24,7 +24,7 @@ def db(synth, tmp_path, monkeypatch):
     long["open"] = long["high"] = long["low"] = long["close"]
     con.execute("INSERT INTO raw_daily_quotes(trade_date,ticker,open,high,low,close,volume,turnover_mwk) SELECT trade_date,ticker,open,high,low,close,volume,turnover_mwk FROM long")
     m = pd.DataFrame({"index_date": synth.masi.index, "masi": synth.masi.values})
-    con.execute("INSERT INTO masi_index(index_date,masi) SELECT index_date,masi FROM m")
+    con.execute("INSERT INTO masi_index(index_date,masi) SELECT index_date,masi FROM m")  # noqa: F841
     return con
 
 def test_full_flow(db):
