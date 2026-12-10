@@ -1,11 +1,57 @@
-# Only base domains are listed. Deep URLs (daily report PDFs, T-bill tables) are NOT filled in
-# because they could not be verified from the build sandbox (network blocked to these hosts).
-# Fill listing_url after confirming it in a browser, then set status: verified once a live fetch
-# + parse succeeds locally.
+# Source registry. NOTHING here is verified against a live site (build sandbox cannot reach mse.co.mw / rbm.mw).
+# To activate a source: open the real page in a browser, fill listing_url (or url_template), run one manual
+# ingest locally (see RUNBOOK.md), inspect the audit log, THEN set status: verified.
+# listing_url is null on purpose: no URL is guessed.
 sources:
-  mse_daily:      {base: "https://mse.co.mw", listing_url: null, status: unverified, rate_limit_s: 3}
-  mse_index:      {base: "https://mse.co.mw", listing_url: null, status: unverified, rate_limit_s: 3}
-  mse_announcements: {base: "https://mse.co.mw", listing_url: null, status: unverified, rate_limit_s: 3}
-  rbm_tbills:     {base: "https://www.rbm.mw", listing_url: null, status: unverified, rate_limit_s: 3}
-  rbm_inflation:  {base: "https://www.rbm.mw", listing_url: null, status: unverified, rate_limit_s: 3}
-  rbm_policy_rate: {base: "https://www.rbm.mw", listing_url: null, status: unverified, rate_limit_s: 3}
+  # --- MSE daily report (PDF). Either give listing_url (page that links to the PDFs) or url_template. ---
+  mse_daily:
+    base: "https://mse.co.mw"
+    listing_url: null            # page that links to daily report PDFs
+    url_template: null           # alternative, e.g. "https://.../daily-{d:%Y-%m-%d}.pdf" ({d} = trade date)
+    link_regex: '(?i)\.pdf(\?.*)?$'   # which links on the listing page are reports (ASSUMPTION, tune after inspecting the page)
+    pick: first                  # first|last matching link when no date is found in a link (ASSUMPTION: newest first)
+    status: unverified
+    rate_limit_s: 3
+  # MASI/DSI/FSI come from the same daily report; kept as its own row for health reporting only.
+  mse_index:
+    base: "https://mse.co.mw"
+    listing_url: null
+    derived_from: mse_daily
+    status: unverified
+    rate_limit_s: 3
+  mse_announcements:
+    base: "https://mse.co.mw"
+    listing_url: null
+    status: unverified
+    rate_limit_s: 3
+  # --- RBM series (HTML tables). Column values are header text (case-insensitive "contains" match). ---
+  rbm_tbills:
+    base: "https://www.rbm.mw"
+    listing_url: null
+    kind: html_table
+    table_index: 0
+    date_col: "Date"
+    date_formats: ["%d/%m/%Y", "%Y-%m-%d", "%d %B %Y", "%d-%b-%Y"]
+    columns: {tbill_91d: "91", tbill_182d: "182", tbill_364d: "364"}
+    status: unverified
+    rate_limit_s: 3
+  rbm_inflation:
+    base: "https://www.rbm.mw"
+    listing_url: null
+    kind: html_table
+    table_index: 0
+    date_col: "Date"
+    date_formats: ["%d/%m/%Y", "%Y-%m-%d", "%B %Y", "%b-%y"]
+    columns: {headline_inflation: "Headline"}
+    status: unverified
+    rate_limit_s: 3
+  rbm_policy_rate:
+    base: "https://www.rbm.mw"
+    listing_url: null
+    kind: html_table
+    table_index: 0
+    date_col: "Date"
+    date_formats: ["%d/%m/%Y", "%Y-%m-%d", "%d %B %Y"]
+    columns: {rbm_policy_rate: "Policy"}
+    status: unverified
+    rate_limit_s: 3
