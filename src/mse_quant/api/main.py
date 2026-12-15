@@ -28,7 +28,7 @@ FRONTEND_DIST = Path(__file__).resolve().parents[3] / "frontend" / "dist"
 def reader() -> Iterator[duckdb.DuckDBPyConnection]:
     if not DB_PATH.exists():
         raise HTTPException(status_code=503, detail="Market database has not been initialized")
-    con = duckdb.connect(str(DB_PATH), read_only=True)
+    con = duckdb.connect(str(DB_PATH))
     try:
         yield con
     finally:
