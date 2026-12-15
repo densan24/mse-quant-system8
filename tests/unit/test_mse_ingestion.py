@@ -21,6 +21,24 @@ def test_parse_captured_report():
     assert r["checks"]["volume_matches_report_total"]
 
 
+def test_parenthesized_financial_metrics_do_not_reject_daily_report():
+    # Older official reports express negative financial ratios/profits in parentheses.
+    # They are trailing, non-quote columns and must not invalidate the whole session.
+    historical = []
+    for line in LINES:
+        if " BHL " in line:
+            parts = line.split()
+            assert parts[3] == "BHL"
+            parts[9:] = ["0.00", "0.00", "(1.56)", "(64.27)", "1.36",
+                         "88,056.26", "(1,370.11)", "5,878,254,935"]
+            line = " ".join(parts)
+        historical.append(line)
+    result = P.parse_report(historical)
+    assert not result["rejected"]
+    assert any(row["ticker"] == "BHL" for row in result["quotes"])
+    assert result["checks"]["volume_matches_report_total"]
+
+
 def test_prev_close_matches_report_ldcp_table():
     q = {x["ticker"]: x for x in P.parse_report(LINES)["quotes"]}
     assert q["NBM"]["prev_close"] == 8346.59 and q["FDHB"]["prev_close"] == 439.99
