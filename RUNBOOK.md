@@ -1,30 +1,39 @@
-# Runbook
-- **Install/start:** see README. Scheduler: `nohup python run_daily.py --schedule &` or cron/systemd calling `--once` at 16:45 CAT. Stop: kill the process.
-- **Monitoring:** reports/mse_quant.log (JSON, secrets redacted); dashboard "Data & Model Health"; alerts via SMTP/Telegram env vars in .env.
-- **Verify a source:** open the real page, copy the listing URL into config/data_sources.yaml, run one manual fetch with `mse_scraper.fetch`, parse with `mse_pdf_parser`, inspect rejected lines, then set `status: verified`.
-- **Parser maintenance:** edit `row_regex` in config/mse_pdf_rules.yaml; re-run on archived PDFs in data/archive.
-- **Record a corporate action:** `INSERT INTO corporate_actions(ex_date,ticker,action_type,adjustment_factor,cash_dividend,source) VALUES (...)`. factor multiplies prices before ex_date (2-for-1 split = 0.5).
-- **Recovery:** copy data/database/mse.duckdb from backup; or delete it, run init_db.py and re-ingest from data/archive.
-- **Reprocess history:** re-run parser over archived files; inserts are keyed on (date,ticker) so reruns are idempotent (use INSERT OR REPLACE).
+# Production runbook
 
-## MSE mainboard retrieval (HTML)
-Source: https://mse.co.mw/market/mainboard. Command (writes the DuckDB, so run it only while the dashboard process is not holding the file, i.e. at container start as `start.sh` does):
+## Runtime
+Production is a single FastAPI/Uvicorn process serving the React/Vite build. DuckDB is stored at /data/mse.duckdb on the Railway persistent volume. Keep the service at one replica and one Uvicorn worker; the scheduled writer and API readers share one process. The ingestion lock at /data/mse-ingestion.lock prevents concurrent writes.
 
-    PYTHONPATH=src python -m mse_quant.ingestion.mse_mainboard --once --db /data/mse.duckdb
+Health: GET /api/health. Data summary: GET /api/summary. Retrieval audit: GET /api/ingestion.
 
-- robots.txt is read first; a read failure, 401/403/429/5xx, or a Disallow rule means status `blocked` in `ingestion_audit_log`. Nothing is retried or worked around.
-- Explicit User-Agent, 15 s timeout, 3 s rate limit. Raw HTML is archived under `<db dir>/archive/mainboard/` (runtime volume, never committed) with its SHA-256 in the audit row.
-- The trade date is the board's own "Stats as at DD/MM/YYYY". All 17 counters in `EXPECTED_SYMBOLS` must be present with numeric values, otherwise nothing is written (`failed`). If MSE lists a new counter, review and edit `EXPECTED_SYMBOLS`.
-- Writes merge NULL-safely: a NULL never replaces a stored value. The HTML supplies open, close, volume, turnover; the PDF (`ingest_mse`) supplies high/low and MASI/DSI/FSI. The board has no high/low.
-- A board fetched while the market is open is intraday; the audit message records `market_status`, and a later retrieval for the same date corrects it.
+## Daily retrieval
+The FastAPI startup starts APScheduler. The scheduled job runs Monday-Friday at 17:30 Africa/Blantyre (15:30 UTC). It fetches the official mainboard HTML and latest official daily PDF. The sources are checked independently; one source failure does not erase values from the other. A success marker in /data/mse-ingestion-last-success.json avoids duplicate retrieval after a same-day restart.
 
-### Operator backfill from dated snapshots
-Not run automatically. Copy the `mainboard-*.html` snapshots from `densan24/full-source/data/raw` to a temp directory on the machine (do not commit them), then:
+Optional failure webhook: set MSE_ALERT_WEBHOOK_URL to a private webhook endpoint. Scheduler failures are also written to application logs and the DuckDB ingestion audit.
 
-    python -m mse_quant.ingestion.mse_mainboard --backfill-dir /tmp/snaps --db /data/mse.duckdb          # dry run: validates date + 17 symbols
-    python -m mse_quant.ingestion.mse_mainboard --backfill-dir /tmp/snaps --db /data/mse.duckdb --apply  # writes, archives, audits
+No weekday is assumed to be a trading day. The exchange's own report date is authoritative.
 
-Files failing validation are reported as `rejected` and skipped. Stop the dashboard (DuckDB allows one writer process) before `--apply`.
+## Load 2026 daily sessions
+The official reports archive lists dated daily reports. To inspect the available dates without writing to the DB:
+    PYTHONPATH=src python -m mse_quant.ingestion.sessions --year 2026 --db /data/mse.duckdb
 
-## Dashboard data states
-Overview and Market Data show: empty, blocked (latest retrieval blocked/failed), stale (newest session older than 4 days), model gate (fewer than 252 genuine sessions). Source: `mse_quant/data/status.py`.
+To import all validated reports:
+    PYTHONPATH=src python -m mse_quant.ingestion.sessions --year 2026 --apply --db /data/mse.duckdb
+
+The importer:
+- enumerates only listing rows marked Daily Reports for the selected year;
+- checks the listing date against the date printed in each PDF;
+- validates parsed equity rows, report volume totals and index dates;
+- archives each PDF in /data/archive/pdf with a SHA-256 hash;
+- writes each session in its own transaction and merges NULL-safely;
+- records progress in /data/mse-2026-backfill-status.json.
+
+For the one-time production startup import, set Railway variable MSE_BACKFILL_2026_ON_START=1 and redeploy. The API starts serving while the import runs in a background thread. Poll GET /api/backfill-status?year=2026. On successful completion a persistent marker prevents another run. If the import is partial, inspect failed session URLs/errors before retrying. Do not claim full-year coverage unless the report inventory and database coverage match.
+
+## Access rules and provenance
+MSE robots.txt is checked before retrieval. An unreadable robots file, disallow rule or refusal (401/403/429/5xx) is treated as blocked; do not work around it. Explicit User-Agent, bounded timeouts and rate limits are required. Raw reports and HTML are kept on the persistent runtime volume, not committed to GitHub. MSE report terms may restrict redistribution or commercial use.
+
+## Model readiness
+Training and predictions remain blocked until at least 252 genuine sessions are present. The UI continues to show market observations below that threshold. Never fill gaps with weekday assumptions, synthetic prices or forward-filled observations.
+
+## Recovery
+Back up the DuckDB file and archive directory together. If restoring, preserve the volume and provenance. Re-run an import safely; quote upserts are idempotent on (trade_date,ticker).
