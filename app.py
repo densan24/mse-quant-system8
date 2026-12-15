@@ -16,7 +16,7 @@ from mse_quant.portfolio.risk_profiles import load_profiles
 from mse_quant.portfolio.transaction_costs import CostConfigError, load_schedule
 from mse_quant.utils.export import to_csv_bytes, to_pdf_bytes
 
-st.set_page_config(page_title="MSE Quant | Research Terminal", page_icon="M", layout="wide", initial_sidebar_state="expanded")
+st.set_page_config(page_title="MSE Quant | Research Terminal", page_icon="M", layout="wide", initial_sidebar_state="collapsed")
 
 # Visual language: institutional research terminal. Ink/navy surfaces, restrained teal accent,
 # tabular metrics, editorial hierarchy. CSS only changes presentation, never data semantics.
@@ -59,6 +59,15 @@ hr { border-color:var(--mq-line); }
 .mq-empty-title { font-size:1.02rem; font-weight:700; color:var(--mq-ink); margin-bottom:.35rem; }
 .mq-empty-copy { font-size:.87rem; color:var(--mq-muted); line-height:1.55; }
 .mq-sidebar-foot { color:#8ea2b9; font-size:.72rem; line-height:1.55; }
+.mq-topbar { display:flex; align-items:center; justify-content:space-between; padding:.45rem 0 .2rem; }
+.mq-brand { font-size:1.12rem; font-weight:800; letter-spacing:.06em; color:var(--mq-ink); }
+.mq-brand-sub { font-size:.68rem; color:var(--mq-muted); text-transform:uppercase; letter-spacing:.14em; margin:0; }
+div[data-testid="stRadio"] > div[role="radiogroup"] { gap:.35rem; flex-wrap:wrap; }
+div[data-testid="stRadio"] > div[role="radiogroup"] label { border:1px solid var(--mq-line); border-radius:8px; padding:.48rem .82rem; background:#fff; }
+div[data-testid="stRadio"] > div[role="radiogroup"] label:has(input:checked) { background:#10243a; border-color:#10243a; color:#fff; }
+div[data-testid="stRadio"] > div[role="radiogroup"] label:has(input:checked) * { color:#fff !important; }
+div[data-testid="stRadio"] > label { display:none; }
+[data-testid="stSidebar"] { display:none; }
 </style>
 """, unsafe_allow_html=True)
 
@@ -85,15 +94,16 @@ def panel_title(title, note=None):
         st.caption(note)
 
 
-with st.sidebar:
+brand, status = st.columns([2, 5], vertical_alignment="center")
+with brand:
     st.markdown('<div class="mq-brand">MSE QUANT</div><div class="mq-brand-sub">Research terminal · Malawi</div>', unsafe_allow_html=True)
-    st.markdown("---")
-    page = st.radio("WORKSPACE", [
-        "Overview", "Market Data", "Quantitative Rankings", "Portfolio Construction", "Order Blotter",
-        "Backtest Analytics", "Data & Model Health", "Exports"
-    ], label_visibility="visible")
-    st.markdown("---")
-    st.markdown('<div class="mq-sidebar-foot">SYSTEM STATUS<br>Data is sourced from the configured MSE/RBM pipeline.<br><br>Empty panels indicate unavailable records, not simulated values.</div>', unsafe_allow_html=True)
+with status:
+    st.caption("MARKET INTELLIGENCE  /  RESEARCH & PORTFOLIO WORKSPACE")
+page = st.radio("WORKSPACE", [
+    "Overview", "Market Data", "Quantitative Rankings", "Portfolio Construction", "Order Blotter",
+    "Backtest Analytics", "Data & Model Health", "Exports"
+], horizontal=True, label_visibility="collapsed")
+st.markdown("---")
 
 q = quotes()
 exports: dict[str, pd.DataFrame] = st.session_state.setdefault("exports", {})
