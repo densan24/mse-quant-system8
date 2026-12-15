@@ -31,6 +31,11 @@ def _alert(payload: dict) -> None:
         httpx.post(url, json=payload, timeout=8.0)
     except httpx.HTTPError:
         LOG.exception("Could not deliver MSE ingestion alert webhook")
+    try:
+        from mse_quant.monitoring.alerts import alert
+        alert("MSE daily retrieval " + str(payload.get("status", "failed")), json.dumps(payload, default=str))
+    except Exception:
+        LOG.exception("Could not deliver configured email/Telegram alert")
 
 
 def run_ingestion(db_path: str | None = None) -> dict:
