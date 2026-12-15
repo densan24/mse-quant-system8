@@ -23,8 +23,8 @@ st.set_page_config(page_title="MSE Quant | Research Terminal", page_icon="M", la
 # tabular metrics, editorial hierarchy. CSS only changes presentation, never data semantics.
 st.markdown("""
 <style>
-:root { --mq-ink:#101b2b; --mq-muted:#65748a; --mq-line:#dce3eb; --mq-paper:#f5f7fa;
-        --mq-panel:#ffffff; --mq-accent:#087f8c; --mq-accent-soft:#e4f3f4; }
+:root { --mq-ink:#131711; --mq-muted:#5c614e; --mq-line:#e2dfd1; --mq-paper:#f4f2ea;
+        --mq-panel:#fdfcf7; --mq-accent:#0d3524; --mq-accent-soft:#ebe8db; }
 [data-testid="stAppViewContainer"] { background:var(--mq-paper); color:var(--mq-ink); }
 [data-testid="stHeader"] { background:transparent; }
 [data-testid="stSidebar"] { background:#111d2e; border-right:1px solid #24344a; }
@@ -65,7 +65,7 @@ hr { border-color:var(--mq-line); }
 .mq-brand-sub { font-size:.68rem; color:var(--mq-muted); text-transform:uppercase; letter-spacing:.14em; margin:0; }
 div[data-testid="stRadio"] > div[role="radiogroup"] { gap:.35rem; flex-wrap:wrap; }
 div[data-testid="stRadio"] > div[role="radiogroup"] label { border:1px solid var(--mq-line); border-radius:8px; padding:.48rem .82rem; background:#fff; }
-div[data-testid="stRadio"] > div[role="radiogroup"] label:has(input:checked) { background:#10243a; border-color:#10243a; color:#fff; }
+div[data-testid="stRadio"] > div[role="radiogroup"] label:has(input:checked) { background:#0d3524; border-color:#0d3524; color:#fff; }
 div[data-testid="stRadio"] > div[role="radiogroup"] label:has(input:checked) * { color:#fff !important; }
 div[data-testid="stRadio"] > label { display:none; }
 [data-testid="stSidebar"] { display:none; }
@@ -197,12 +197,12 @@ elif page == "Market Data":
         with c1:
             panel_title("Turnover by counter (MK)")
             if last.turnover_mwk.notna().any():
-                st.bar_chart(last.set_index("ticker")["turnover_mwk"], color="#087f8c")
+                st.bar_chart(last.set_index("ticker")["turnover_mwk"], color="#0a6b3c")
             else:
                 st.caption("No turnover reported for this session.")
         with c2:
             panel_title("Volume by counter")
-            st.bar_chart(last.set_index("ticker")["volume"], color="#10243a")
+            st.bar_chart(last.set_index("ticker")["volume"], color="#0d3524")
         with st.expander("Trading dates in database"):
             st.dataframe(q.groupby("trade_date").agg(counters=("ticker", "nunique"), volume=("volume", "sum")).reset_index().sort_values("trade_date", ascending=False),
                          use_container_width=True, hide_index=True)
