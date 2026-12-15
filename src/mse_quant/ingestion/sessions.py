@@ -84,8 +84,7 @@ def run(year: int, db_path: str, apply: bool, limit: int | None = None) -> dict:
     lock = None
     if apply:
         lock = (db_dir / "mse-ingestion.lock").open("w")
-        try:
-            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
     con = connect(db_path) if apply else None
     report = {"year": year, "mode": "apply" if apply else "dry-run", "status": "running",
               "listing_url": LISTING_URL, "listing_fetched_at": fetched_at.isoformat(),
