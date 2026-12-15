@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import threading
+import uuid
 from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
@@ -256,7 +257,6 @@ def portfolio_config() -> dict:
 
 @app.post("/api/portfolio/construct")
 def construct_portfolio(request: PortfolioRequest) -> dict:
-    import pandas as pd
     from mse_quant import pipeline
     from mse_quant.portfolio.optimizer import OptimizationError
     from mse_quant.portfolio.risk_profiles import load_profiles
@@ -286,7 +286,7 @@ def construct_portfolio(request: PortfolioRequest) -> dict:
             raise HTTPException(status_code=409, detail=f"{type(exc).__name__}: {exc}") from exc
         allocation = result.weights.rename("target_weight").rename_axis("ticker").reset_index()
         orders = blotter.orders
-        return {
+        response = {
             "as_of": str(panels.close.index[-1].date()),
             "profile": request.profile,
             "allocation": json.loads(allocation.to_json(orient="records")),
@@ -299,8 +299,33 @@ def construct_portfolio(request: PortfolioRequest) -> dict:
             "excluded_from_covariance": list(covariance.excluded),
             "covariance_notes": list(covariance.notes),
         }
+        rebalance_id = str(uuid.uuid4())
+        con.execute(
+            "INSERT INTO portfolio_rebalances(rebalance_id, as_of, portfolio_id, risk_profile, capital_mwk, status, details_json) "
+            "VALUES (?,?,?,?,?,?,?)",
+            [rebalance_id, panels.close.index[-1].date(), "default", request.profile, request.capital_mwk,
+             "constructed", json.dumps(response, default=str)],
+        )
+        response["rebalance_id"] = rebalance_id
+        return response
     finally:
         con.close()
+
+
+
+@app.get("/api/portfolio/latest")
+def latest_portfolio() -> dict:
+    with reader() as con:
+        row = con.execute(
+            "SELECT rebalance_id, as_of, risk_profile, capital_mwk, status, details_json "
+            "FROM portfolio_rebalances ORDER BY as_of DESC, rebalance_id DESC LIMIT 1"
+        ).fetchone()
+    if not row:
+        return {"item": None}
+    details = json.loads(row[5]) if row[5] else {}
+    details.update({"rebalance_id": row[0], "as_of": str(row[1]), "profile": row[2],
+                    "capital_mwk": row[3], "status": row[4]})
+    return {"item": details}
 
 
 @app.get("/api/health-details")
