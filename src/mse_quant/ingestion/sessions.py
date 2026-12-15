@@ -4,14 +4,17 @@ Dry-run is the default. Apply with:
   python -m mse_quant.ingestion.sessions --year 2026 --apply --db /data/mse.duckdb
 
 Each PDF is independently date-checked against its listing row, parsed with the
-same production parser, archived by SHA-256 and committed idempotently.
+production parser, archived by SHA-256 and committed idempotently. Progress is
+written to the persistent DB directory after each report.
 """
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import os
 import sys
+import tempfile
 from datetime import UTC, date, datetime
 from html import unescape
 from pathlib import Path
@@ -25,7 +28,6 @@ from mse_quant.ingestion import mse_pdf_parser as P
 from mse_quant.ingestion.mse_scraper import UA
 
 PARSER_VERSION = "mse-pdf-2"
-DEFAULT_YEAR = 2026
 
 
 def enumerate_daily_reports(html: str, year: int) -> list[dict]:
@@ -52,7 +54,6 @@ def enumerate_daily_reports(html: str, year: int) -> list[dict]:
 def _validate(pdf: bytes, expected: date) -> dict:
     if not pdf.startswith(b"%PDF"):
         raise ValueError("MSE report response is not a PDF")
-    import tempfile
     with tempfile.NamedTemporaryFile(suffix=".pdf") as tmp:
         tmp.write(pdf)
         tmp.flush()
@@ -69,50 +70,80 @@ def _validate(pdf: bytes, expected: date) -> dict:
     return parsed
 
 
+def _save_status(path: Path, report: dict) -> None:
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(report, indent=2, default=str))
+    tmp.replace(path)
+
+
 def run(year: int, db_path: str, apply: bool, limit: int | None = None) -> dict:
     fetched_at = datetime.now(UTC).replace(tzinfo=None)
-    archive = Path(db_path).parent / "archive"
-    con = connect(db_path)
-    migrate(con)
-    report = {"year": year, "mode": "apply" if apply else "dry-run", "listing_url": LISTING_URL,
-              "listing_fetched_at": fetched_at.isoformat(), "parser_version": PARSER_VERSION,
-              "candidate_sessions": 0, "validated_sessions": [], "failed_sessions": [], "written_sessions": []}
+    db_dir = Path(db_path).parent
+    db_dir.mkdir(parents=True, exist_ok=True)
+    status_path = db_dir / f"mse-{year}-backfill-status.json"
+    lock = None
+    if apply:
+        lock = (db_dir / "mse-ingestion.lock").open("w")
+        try:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            lock.close()
+            raise RuntimeError("another MSE ingestion is running; historical backfill did not start") from exc
+    con = connect(db_path) if apply else None
+    report = {"year": year, "mode": "apply" if apply else "dry-run", "status": "running",
+              "listing_url": LISTING_URL, "listing_fetched_at": fetched_at.isoformat(),
+              "parser_version": PARSER_VERSION, "candidate_sessions": 0, "processed_sessions": 0,
+              "validated_sessions": [], "failed_sessions": [], "written_sessions": []}
     try:
+        if con:
+            migrate(con)
         with httpx.Client(headers={"User-Agent": UA}, follow_redirects=True) as client:
             listing = _get(client, LISTING_URL).text
             sessions = enumerate_daily_reports(listing, year)
             report["candidate_sessions"] = len(sessions)
             if limit:
                 sessions = sessions[:limit]
+            _save_status(status_path, report)
             for item in sessions:
                 try:
                     response = _get(client, item["url"])
-                    session_fetched_at = datetime.now(UTC).replace(tzinfo=None)
                     parsed = _validate(response.content, item["published"])
+                    digest = __import__("hashlib").sha256(response.content).hexdigest()
                     report["validated_sessions"].append({
                         "date": item["published"].isoformat(), "title": item["title"], "url": item["url"],
-                        "quote_rows": len(parsed["quotes"]), "index_rows": len(parsed["index"]),
-                        "sha256": __import__("hashlib").sha256(response.content).hexdigest(),
+                        "quote_rows": len(parsed["quotes"]), "index_rows": len(parsed["index"]), "sha256": digest,
                     })
-                    if apply:
-                        result = ingest_pdf(con, response.content, item["url"], archive / "pdf", session_fetched_at)
+                    if apply and con:
+                        session_fetched_at = datetime.now(UTC).replace(tzinfo=None)
+                        result = ingest_pdf(con, response.content, item["url"], db_dir / "archive" / "pdf",
+                                            session_fetched_at)
                         report["written_sessions"].append(result)
                 except Exception as exc:
                     report["failed_sessions"].append({"date": item["published"].isoformat(),
                                                        "url": item["url"], "error": f"{type(exc).__name__}: {exc}"})
+                report["processed_sessions"] += 1
+                report["updated_at"] = datetime.now(UTC).isoformat()
+                _save_status(status_path, report)
     finally:
-        con.close()
+        if con:
+            con.close()
+        if lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+            lock.close()
     report["validated_count"] = len(report["validated_sessions"])
     report["written_count"] = len(report["written_sessions"])
     report["failed_count"] = len(report["failed_sessions"])
     report["complete"] = report["candidate_sessions"] > 0 and report["failed_count"] == 0 and (
         not apply or report["written_count"] == report["candidate_sessions"])
+    report["status"] = "complete" if report["complete"] else ("partial" if report["validated_count"] else "failed")
+    report["updated_at"] = datetime.now(UTC).isoformat()
+    _save_status(status_path, report)
     return report
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Validate/import dated official MSE daily reports.")
-    parser.add_argument("--year", type=int, default=DEFAULT_YEAR)
+    parser.add_argument("--year", type=int, default=2026)
     parser.add_argument("--db", default=os.getenv("MSE_DB_PATH", "data/database/mse.duckdb"))
     parser.add_argument("--apply", action="store_true", help="write validated sessions; dry-run is default")
     parser.add_argument("--limit", type=int, help="limit number of sessions (testing only)")
