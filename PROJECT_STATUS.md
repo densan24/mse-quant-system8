@@ -11,7 +11,7 @@ Last updated: 2026-12-15
 Branch: feat/react-vite-2026-history-scheduler
 
 Implemented in this branch:
-- React + TypeScript + Vite responsive workspace UI with Overview, Market Data (session inventory, price/volume charts), Securities, Index Analytics, Quantitative Rankings, Portfolio Construction, Order Blotter, Backtest Analytics, Data & Model Health and Exports routes.
+- React + TypeScript + Vite responsive workspace UI with Overview, Market Data (session inventory, price/volume charts), Securities, Index Analytics, Quantitative Rankings, Portfolio Construction, Order Blotter, Backtest Analytics, Data & Model Health and Exports routes, including paper-trading status and macro-indicator views.
 - FastAPI endpoints backed by DuckDB, including rankings, validated portfolio construction, saved blotters, backtests and CSV/PDF exports; no demo market observations are served.
 - Multi-stage Docker build; API serves the compiled React assets.
 - In-process APScheduler daily retrieval at 17:30 Africa/Blantyre, Monday-Friday, with one-worker configuration, persistent lock, dedupe marker and optional failure webhook.
