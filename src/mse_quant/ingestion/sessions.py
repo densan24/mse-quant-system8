@@ -93,6 +93,7 @@ def run(year: int, db_path: str, apply: bool, limit: int | None = None) -> dict:
     try:
         if con:
             migrate(con)
+        _save_status(status_path, report)
         with httpx.Client(headers={"User-Agent": UA}, follow_redirects=True) as client:
             listing = _get(client, LISTING_URL).text
             sessions = enumerate_daily_reports(listing, year)
@@ -120,6 +121,12 @@ def run(year: int, db_path: str, apply: bool, limit: int | None = None) -> dict:
                 report["processed_sessions"] += 1
                 report["updated_at"] = datetime.now(UTC).isoformat()
                 _save_status(status_path, report)
+    except Exception as exc:
+        report["status"] = "failed"
+        report["fatal_error"] = f"{type(exc).__name__}: {exc}"
+        report["updated_at"] = datetime.now(UTC).isoformat()
+        _save_status(status_path, report)
+        raise
     finally:
         if con:
             con.close()
