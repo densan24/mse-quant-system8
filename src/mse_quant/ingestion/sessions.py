@@ -11,9 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import sys
-import time
 from datetime import UTC, date, datetime
 from html import unescape
 from pathlib import Path
