@@ -49,7 +49,8 @@ Only source-reported trading dates are stored. Weekends, holidays and non-tradin
 - GET /api/health
 - GET /api/summary
 - GET /api/quotes?ticker=NBM&limit=100&offset=0
-- GET /api/sessions?year=2026
+- GET /api/sessions?year=2026 and /api/macro
+- GET /api/schedule
 - GET /api/securities
 - GET /api/series?ticker=NBM
 - GET /api/indices
