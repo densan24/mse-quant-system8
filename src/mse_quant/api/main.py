@@ -114,17 +114,10 @@ def summary() -> dict:
 @app.get("/api/quotes")
 def quotes(ticker: str | None = None, start: date | None = None, end: date | None = None,
            limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0)) -> dict:
-    clauses, params = [], []
-    if ticker:
-        clauses.append("ticker = ?")
-        params.append(ticker.upper())
-    if start:
-        clauses.append("trade_date >= ?")
-        params.append(start)
-    if end:
-        clauses.append("trade_date <= ?")
-        params.append(end)
-    where = " WHERE " + " AND ".join(clauses) if clauses else ""
+    symbol = ticker.upper() if ticker else None
+    params = [symbol, symbol, start, start, end, end]
+    where = (" WHERE (? IS NULL OR ticker = ?) AND (? IS NULL OR trade_date >= ?) "
+             "AND (? IS NULL OR trade_date <= ?)")
     with reader() as con:
         total = con.execute("SELECT count(*) FROM raw_daily_quotes" + where, params).fetchone()[0]
         rows = con.execute(
