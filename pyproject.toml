@@ -3,7 +3,7 @@ name = "mse-quant"
 version = "0.1.0"
 description = "MSE quantitative alpha and portfolio construction system"
 requires-python = ">=3.11"
-dependencies = ["duckdb","pydantic","loguru","pyyaml","pandas","numpy","scikit-learn","lightgbm","cvxpy","httpx","beautifulsoup4","pdfplumber","pymupdf","streamlit"]
+dependencies = ["duckdb","pydantic","loguru","pyyaml","pandas","numpy","scikit-learn","lightgbm","cvxpy","httpx","beautifulsoup4","pdfplumber","pymupdf","streamlit","fastapi>=0.115,<1","uvicorn[standard]>=0.34,<1","apscheduler>=3.10,<4"]
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
