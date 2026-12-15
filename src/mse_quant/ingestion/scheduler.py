@@ -1,17 +1,19 @@
 """Single-writer daily MSE retrieval scheduler.
 
-Runs inside the API process so the API and writer share one service/volume.
-A process lock prevents overlapping jobs or duplicate execution after restarts.
+Runs inside the API process, sharing its service and persistent volume. Malawi
+has no daylight-saving changes: 17:30 Africa/Blantyre is 15:30 UTC.
 """
 from __future__ import annotations
 
 import fcntl
+import json
 import logging
 import os
 from datetime import datetime, time
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import httpx
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 
@@ -20,17 +22,38 @@ TZ = ZoneInfo("Africa/Blantyre")
 _scheduler: BackgroundScheduler | None = None
 
 
+def _alert(payload: dict) -> None:
+    """Optional operator alert; never fail ingestion because a webhook is unavailable."""
+    url = os.getenv("MSE_ALERT_WEBHOOK_URL")
+    if not url:
+        return
+    try:
+        httpx.post(url, json=payload, timeout=8.0)
+    except httpx.HTTPError:
+        LOG.exception("Could not deliver MSE ingestion alert webhook")
+
+
 def run_ingestion(db_path: str | None = None) -> dict:
-    """Run the HTML and PDF sources under one non-blocking cross-process lock."""
+    """Run HTML and PDF sources under a non-blocking cross-process lock."""
     db = db_path or os.getenv("MSE_DB_PATH", "/data/mse.duckdb")
-    lock_path = Path(db).parent / "mse-ingestion.lock"
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    root = Path(db).parent
+    root.mkdir(parents=True, exist_ok=True)
+    lock_path = root / "mse-ingestion.lock"
+    marker_path = root / "mse-ingestion-last-success.json"
+    today = datetime.now(TZ).date().isoformat()
     with lock_path.open("w") as lock:
         try:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             LOG.warning("Skipping scheduled ingestion: another run holds the database lock")
             return {"status": "skipped", "reason": "another ingestion is running"}
+        if marker_path.exists():
+            try:
+                if json.loads(marker_path.read_text()).get("local_date") == today:
+                    LOG.info("MSE daily retrieval already succeeded today; skipping duplicate run")
+                    return {"status": "skipped", "reason": "already succeeded today"}
+            except (OSError, ValueError):
+                LOG.warning("Ignoring unreadable scheduler success marker")
         results: dict[str, object] = {}
         try:
             from mse_quant.ingestion.mse_mainboard import run as run_mainboard
@@ -46,7 +69,14 @@ def run_ingestion(db_path: str | None = None) -> dict:
             except Exception as exc:
                 results["daily_pdf_error"] = f"{type(exc).__name__}: {exc}"
                 LOG.exception("MSE daily PDF retrieval failed")
-            results["status"] = "ok" if "mainboard" in results or "daily_pdf" in results else "failed"
+            successful = "mainboard" in results or "daily_pdf" in results
+            results["status"] = "ok" if successful and len(results) == 2 else ("partial" if successful else "failed")
+            if successful:
+                marker_path.write_text(json.dumps({"local_date": today, "completed_at": datetime.now(TZ).isoformat(),
+                                                   "sources": [k for k in ("mainboard", "daily_pdf") if k in results]}))
+            if results["status"] != "ok":
+                _alert({"event": "mse_daily_ingestion", "status": results["status"], "local_date": today,
+                        "details": results})
             return results
         finally:
             fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
