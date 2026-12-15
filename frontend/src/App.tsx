@@ -41,6 +41,7 @@ function Overview() {
       <Stat label="Trading sessions" value={num(d.sessions)} note={d.earliest && d.latest ? `${d.earliest} — ${d.latest}` : "No date range yet"} icon={Activity}/>
       <Stat label="Listed counters" value={num(d.counters)} note="Counters with stored prices" icon={Landmark}/>
       <Stat label="MASI" value={money(d.latest_index?.masi)} note={d.latest_index?.date || "No index observation"} icon={Gauge}/>
+      <Stat label="Paper trading" value={`${d.paper_trading.days_recorded} / ${d.paper_trading.calendar_days}`} note={d.paper_trading.complete ? "Minimum window complete" : "Recorded / calendar days"} icon={BriefcaseBusiness}/>
     </div>
     <div className="two-col">
       <section className="panel"><div className="panel-head"><div><h2>Latest closing prices</h2><p>Most recent records available in the database</p></div><Link to="/market" className="text-link">All market data <ChevronRight size={15}/></Link></div>
@@ -58,6 +59,7 @@ function Market() {
   const path = `/api/quotes?limit=50&offset=${page*50}${ticker ? `&ticker=${encodeURIComponent(ticker)}` : ""}`;
   const {data,error,loading} = useLoad<{items:Quote[];total:number}>(path);
   const sessionData=useLoad<{items:{date:string;counters:number;volume:number;turnover_mwk:number}[]}>("/api/sessions?year=2026&limit=300");
+  const macroData=useLoad<{items:any[]}>("/api/macro");
   const seriesTicker=ticker || data?.items[0]?.ticker || "NBM";
   const series=useLoad<{items:{date:string;close:number;volume:number}[]}>("/api/series?ticker="+encodeURIComponent(seriesTicker)+"&limit=252");
   const seriesItems=series.data?.items || [];
@@ -70,6 +72,7 @@ function Market() {
     <section className="panel"><div className="panel-head"><div><h2>2026 trading sessions</h2><p>Dates and counters from actual stored records, not inferred weekdays.</p></div><span>{sessionData.data?.items.length ?? "—"} sessions</span></div>
       {sessionData.loading?<Loading/>:sessionData.error?<Empty title="Session coverage unavailable" copy={sessionData.error}/>:sessionData.data?.items.length?<div className="table-wrap"><table><thead><tr><th>Trading date</th><th>Counters</th><th>Volume</th><th>Turnover (MWK)</th></tr></thead><tbody>{sessionData.data.items.map(x=><tr key={x.date}><td>{x.date}</td><td>{x.counters}</td><td>{num(x.volume)}</td><td>{money(x.turnover_mwk)}</td></tr>)}</tbody></table></div>:<Empty title="No 2026 sessions loaded" copy="The session list will populate as verified reports are imported."/>}
     </section>
+    <section className="panel"><div className="panel-head"><div><h2>Macroeconomic indicators</h2><p>Only observations already stored from source records are shown.</p></div></div>{macroData.loading?<Loading/>:macroData.error?<Empty title="Macro data unavailable" copy={macroData.error}/>:macroData.data?.items.length?<GenericTable rows={macroData.data.items}/>:<Empty title="No macro observations stored" copy="No verified macroeconomic observations are currently loaded. No synthetic values are substituted."/>}</section>
   </>;
 }
 function Securities() {
