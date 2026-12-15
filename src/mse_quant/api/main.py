@@ -21,7 +21,7 @@ from mse_quant.data.status import MIN_MODEL_SESSIONS, quote_summary, retrieval_s
 from mse_quant.ingestion.scheduler import start_scheduler, stop_scheduler
 
 DB_PATH = Path(os.getenv("MSE_DB_PATH", "/data/mse.duckdb"))
-FRONTEND_DIST = Path(__file__).resolve().parents[4] / "frontend" / "dist"
+FRONTEND_DIST = Path(__file__).resolve().parents[3] / "frontend" / "dist"
 
 
 @contextmanager
