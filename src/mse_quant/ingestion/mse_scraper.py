@@ -19,7 +19,9 @@ def robots_allows(url: str, client: httpx.Client) -> bool:
     rp = urllib.robotparser.RobotFileParser()
     try:
         r = client.get(f"{p.scheme}://{p.netloc}/robots.txt", timeout=10)
-        rp.parse(r.text.splitlines() if r.status_code == 200 else [])
+        if r.status_code in (401, 403, 429) or r.status_code >= 500:
+            return False  # fail closed: robots.txt unreadable or access refused
+        rp.parse(r.text.splitlines() if r.status_code == 200 else [])  # 404 = no rules
     except httpx.HTTPError:
         return False  # fail closed
     return rp.can_fetch(UA, url)
