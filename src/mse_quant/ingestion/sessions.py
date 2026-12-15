@@ -87,9 +87,9 @@ def run(year: int, db_path: str, apply: bool, limit: int | None = None) -> dict:
             if limit:
                 sessions = sessions[:limit]
             for item in sessions:
-                time.sleep(3)
                 try:
                     response = _get(client, item["url"])
+                    session_fetched_at = datetime.now(UTC).replace(tzinfo=None)
                     parsed = _validate(response.content, item["published"])
                     report["validated_sessions"].append({
                         "date": item["published"].isoformat(), "title": item["title"], "url": item["url"],
@@ -97,7 +97,7 @@ def run(year: int, db_path: str, apply: bool, limit: int | None = None) -> dict:
                         "sha256": __import__("hashlib").sha256(response.content).hexdigest(),
                     })
                     if apply:
-                        result = ingest_pdf(con, response.content, item["url"], archive / "pdf", fetched_at)
+                        result = ingest_pdf(con, response.content, item["url"], archive / "pdf", session_fetched_at)
                         report["written_sessions"].append(result)
                 except Exception as exc:
                     report["failed_sessions"].append({"date": item["published"].isoformat(),
