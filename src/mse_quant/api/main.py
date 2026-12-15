@@ -102,6 +102,9 @@ def summary() -> dict:
             "SELECT index_date, masi, dsi, fsi FROM masi_index ORDER BY index_date DESC LIMIT 1"
         ).fetchone()
         result["retrieval"] = retrieval_status(con)
+        for source in result["retrieval"].values():
+            if source.get("rows") is not None:
+                source["rows"] = int(source["rows"])
         result["model"] = {"minimum_sessions": MIN_MODEL_SESSIONS,
                            "ready": result["sessions"] >= MIN_MODEL_SESSIONS}
         result["indices"] = {"rows": index_count, "latest_date": str(index_latest) if index_latest else None}
