@@ -22,7 +22,7 @@ from fastapi.staticfiles import StaticFiles
 
 from mse_quant.data.database import connect, migrate
 from mse_quant.data.status import MIN_MODEL_SESSIONS, quote_summary, retrieval_status
-from mse_quant.ingestion.scheduler import start_scheduler, stop_scheduler
+from mse_quant.ingestion.scheduler import scheduler_status, start_scheduler, stop_scheduler
 
 DB_PATH = Path(os.getenv("MSE_DB_PATH", "/data/mse.duckdb"))
 FRONTEND_DIST = Path(__file__).resolve().parents[3] / "frontend" / "dist"
@@ -90,7 +90,13 @@ def shutdown() -> None:
 def health() -> dict:
     with reader() as con:
         return {"status": "ok", "database": "connected",
-                "quote_rows": con.execute("SELECT count(*) FROM raw_daily_quotes").fetchone()[0]}
+                "quote_rows": con.execute("SELECT count(*) FROM raw_daily_quotes").fetchone()[0],
+                "scheduler": scheduler_status()}
+
+
+@app.get("/api/schedule")
+def schedule() -> dict:
+    return scheduler_status()
 
 
 @app.get("/api/summary")
