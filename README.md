@@ -55,7 +55,10 @@ Only source-reported trading dates are stored. Weekends, holidays and non-tradin
 - GET /api/indices
 - GET /api/ingestion
 - GET /api/backfill-status?year=2026
-- GET /api/portfolio
+- GET /api/portfolio and /api/portfolio/config
+- POST /api/portfolio/construct and GET /api/portfolio/latest
+- GET /api/rankings, /api/backtests, /api/health-details, /api/schedule
+- GET /api/export/quotes|rankings|backtests?format=csv|pdf
 
 ## Research guardrails
 - All visible market values come from DuckDB records; empty states are explicit.
