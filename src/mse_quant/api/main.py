@@ -335,9 +335,13 @@ def health_details() -> dict:
     from mse_quant.monitoring import health_checks as H
 
     with reader() as con:
+        retrieval = retrieval_status(con)
+        for source in retrieval.values():
+            if source.get("rows") is not None:
+                source["rows"] = int(source["rows"])
         return {"database": H.db_health(con), "freshness": H.data_freshness(con),
                 "sources": H.scraper_health(load_sources()), "model": H.model_health(con),
-                "retrieval": retrieval_status(con)}
+                "retrieval": retrieval}
 
 
 @app.get("/api/export/{dataset}")
