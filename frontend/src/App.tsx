@@ -92,7 +92,7 @@ function Health() {
 function GenericTable({rows}: {rows:any[]}) {
  if(!rows.length) return <Empty title="No stored results" copy="There are no records available for this view yet."/>;
  const columns=Object.keys(rows[0]);
- return <div className="table-wrap"><table><thead><tr>{columns.map(k=><th key={k}>{k.replaceAll("_"," ")}</th>)}</tr></thead><tbody>{rows.map((row,i)=><tr key={i}>{columns.map(k=><td key={k}>{row[k] == null ? "—" : typeof row[k] === "object" ? JSON.stringify(row[k]) : String(row[k])}</td>)}</tr>)}</tbody></table></div>;
+ return <div className="table-wrap"><table><thead><tr>{columns.map(k=><th key={k}>{k.replace(/_/g," ")}</th>)}</tr></thead><tbody>{rows.map((row,i)=><tr key={i}>{columns.map(k=><td key={k}>{row[k] == null ? "—" : typeof row[k] === "object" ? JSON.stringify(row[k]) : String(row[k])}</td>)}</tr>)}</tbody></table></div>;
 }
 function Rankings() {
  const {data,error,loading}=useLoad<{items:any[]}>("/api/rankings");
