@@ -8,10 +8,14 @@ const nav = [
   { to: "/", label: "Overview", icon: LayoutDashboard },
   { to: "/market", label: "Market data", icon: BarChart3 },
   { to: "/securities", label: "Securities", icon: Landmark },
-  { to: "/analytics", label: "Analytics", icon: TrendingUp },
-  { to: "/portfolio", label: "Portfolio", icon: BriefcaseBusiness },
-  { to: "/research", label: "Research", icon: FileChartColumnIncreasing },
-  { to: "/data-health", label: "Data health", icon: Database },
+  { to: "/analytics", label: "Index analytics", icon: TrendingUp },
+  { to: "/rankings", label: "Quantitative rankings", icon: FileChartColumnIncreasing },
+  { to: "/portfolio-construction", label: "Portfolio construction", icon: BriefcaseBusiness },
+  { to: "/order-blotter", label: "Order blotter", icon: Activity },
+  { to: "/backtests", label: "Backtest analytics", icon: Gauge },
+  { to: "/research", label: "Research readiness", icon: ShieldCheck },
+  { to: "/data-health", label: "Data & model health", icon: Database },
+  { to: "/exports", label: "Exports", icon: Search },
 ];
 function useLoad<T>(path: string) {
   const [data, setData] = useState<T | null>(null); const [error, setError] = useState(""); const [loading, setLoading] = useState(true);
@@ -82,8 +86,59 @@ function Health() {
  {backfill.loading?<Loading/>:<><div className="backfill-stats"><div><b>{backfill.data?.candidate_sessions ?? 0}</b><small>Candidate reports</small></div><div><b>{backfill.data?.processed_sessions ?? 0}</b><small>Processed</small></div><div><b>{backfill.data?.written_count ?? backfill.data?.written_sessions?.length ?? 0}</b><small>Imported sessions</small></div><div><b>{backfill.data?.failed_count ?? backfill.data?.failed_sessions?.length ?? 0}</b><small>Failed reports</small></div></div><p className="muted">{backfill.data?.updated_at ? `Last progress update: ${backfill.data.updated_at}` : "Historical import has not started on this database."}</p></>}</section>
  <section className="panel"><div className="panel-head"><div><h2>Retrieval audit</h2><p>Source timestamps and validation outcomes</p></div></div>{loading?<Loading/>:error?<Empty title="Ingestion history unavailable" copy={error}/>:data?.items.length?<div className="table-wrap"><table><thead><tr><th>Source</th><th>Fetched</th><th>Status</th><th>Rows</th><th>Details</th></tr></thead><tbody>{data.items.map((x,i)=><tr key={x.source+x.fetched_at+i}><td><b>{x.source}</b></td><td>{x.fetched_at}</td><td><span className={`status ${x.status}`}>{x.status}</span></td><td>{x.rows}</td><td className="message">{x.message}</td></tr>)}</tbody></table></div>:<Empty title="No retrieval history" copy="Retrieval attempts will be listed here with timestamps and source provenance."/>}</section></>;
 }
+
+function GenericTable({rows}: {rows:any[]}) {
+ if(!rows.length) return <Empty title="No stored results" copy="There are no records available for this view yet."/>;
+ const columns=Object.keys(rows[0]);
+ return <div className="table-wrap"><table><thead><tr>{columns.map(k=><th key={k}>{k.replaceAll("_"," ")}</th>)}</tr></thead><tbody>{rows.map((row,i)=><tr key={i}>{columns.map(k=><td key={k}>{row[k] == null ? "—" : typeof row[k] === "object" ? JSON.stringify(row[k]) : String(row[k])}</td>)}</tr>)}</tbody></table></div>;
+}
+function Rankings() {
+ const {data,error,loading}=useLoad<{items:any[]}>("/api/rankings");
+ return <><Header title="Quantitative rankings" sub="Latest stored model-generated expected excess-return ranking. No ranking is invented when predictions are absent."/><section className="panel">{loading?<Loading/>:error?<Empty title="Rankings unavailable" copy={error}/>:data?.items.length?<GenericTable rows={data.items}/>:<Empty title="No model rankings stored" copy="Rankings appear after genuine market history reaches the training threshold and a validated model run has been stored."/>}</section></>;
+}
+function PortfolioConstruction() {
+ const cfg=useLoad<any>("/api/portfolio/config");
+ const [profile,setProfile]=useState("moderate"),[capital,setCapital]=useState("5000000"),[cash,setCash]=useState("5000000"),[adv,setAdv]=useState("0.20"),[alpha,setAlpha]=useState("0.02"),[holdings,setHoldings]=useState("{}");
+ const [result,setResult]=useState<any>(null),[error,setError]=useState(""),[busy,setBusy]=useState(false);
+ async function construct() {
+  setBusy(true);setError("");setResult(null);
+  try {
+   const parsed=JSON.parse(holdings || "{}");
+   const response=await fetch("/api/portfolio/construct",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({profile,capital_mwk:Number(capital),cash_mwk:Number(cash),adv_fraction:Number(adv),alpha_scale:Number(alpha),holdings:parsed})});
+   const body=await response.json(); if(!response.ok) throw new Error(body.detail || "Portfolio construction failed"); setResult(body);
+  } catch(e) { setError(e instanceof Error ? e.message : "Invalid input"); } finally { setBusy(false); }
+ }
+ return <><Header title="Portfolio construction" sub="Risk-aware allocation using stored predictions, genuine market panels and verified transaction-cost assumptions."/>
+ <section className="panel"><div className="panel-head"><div><h2>Construction parameters</h2><p>Portfolio generation is disabled until genuine model predictions and cost schedules are available.</p></div></div>
+ {cfg.loading?<Loading/>:cfg.error?<Empty title="Portfolio configuration unavailable" copy={cfg.error}/>:<><div className="form-grid">
+ <label>Risk profile<select value={profile} onChange={e=>setProfile(e.target.value)}>{Object.keys(cfg.data?.profiles||{}).map(k=><option key={k} value={k}>{k}</option>)}</select></label>
+ <label>Investable capital (MWK)<input type="number" min="500000" max="500000000" step="100000" value={capital} onChange={e=>setCapital(e.target.value)}/></label>
+ <label>Cash on hand (MWK)<input type="number" min="0" value={cash} onChange={e=>setCash(e.target.value)}/></label>
+ <label>Max ADV per position<input type="number" min="0.05" max="0.5" step="0.01" value={adv} onChange={e=>setAdv(e.target.value)}/></label>
+ <label>Alpha scale<input type="number" min="0.001" max="0.2" step="0.001" value={alpha} onChange={e=>setAlpha(e.target.value)}/></label>
+ <label className="span-two">Existing holdings JSON (ticker: shares)<textarea value={holdings} onChange={e=>setHoldings(e.target.value)} rows={2}/></label>
+ </div>
+ {!cfg.data?.costs?.available?<div className="notice warning">{cfg.data?.costs?.reason || "Verified transaction-cost rates are not configured. No costs will be guessed."}</div>:<div className="notice">Verified transaction-cost schedule loaded from configuration.</div>}
+ <button className="btn primary" onClick={construct} disabled={busy || !cfg.data?.costs?.available}>{busy?"Constructing…":"Construct portfolio"}</button>
+ {error&&<div className="notice warning">{error}</div>}
+ {result&&<div className="result-block"><div className="stats-grid compact"><Stat label="T-Bill target weight" value={`${(result.tbill_cash_weight*100).toFixed(1)}%`} note="Cash allocation" icon={Gauge}/><Stat label="Residual cash" value={money(result.residual_cash_mwk)} note="MWK" icon={Database}/><Stat label="Estimated costs" value={money(result.estimated_costs_mwk)} note="MWK" icon={Activity}/></div><h3>Target allocation</h3><GenericTable rows={result.allocation}/><h3>Order blotter</h3><GenericTable rows={result.orders}/>{result.warnings?.length>0&&<div className="notice warning">{result.warnings.join(" · ")}</div>}</div>}
+ </>}
+ </section></>;
+}
+function OrderBlotter() {
+ const {data,error,loading}=useLoad<{item:any}>("/api/portfolio/latest");
+ return <><Header title="Order blotter" sub="Latest generated order instructions. These are research outputs only and are not submitted to a broker."/><section className="panel">{loading?<Loading/>:error?<Empty title="Blotter unavailable" copy={error}/>:data?.item?<><div className="action-row"><span className="muted">Constructed {data.item.as_of} · {data.item.profile} · MWK {money(data.item.capital_mwk)}</span><a className="text-link" href="/api/export/quotes">Download market data</a></div><GenericTable rows={data.item.orders||[]}/><div className="stats-grid compact"><Stat label="Residual cash" value={money(data.item.residual_cash_mwk)} note="MWK" icon={Database}/><Stat label="T-Bill target" value={money(data.item.tbill_target_mwk)} note="MWK" icon={Gauge}/><Stat label="Estimated costs" value={money(data.item.estimated_costs_mwk)} note="MWK" icon={Activity}/></div></>:<Empty title="No order blotter generated" copy="Construct a portfolio first. The blotter will then be stored and displayed here."/>}</section></>;
+}
+function Backtests() {
+ const {data,error,loading}=useLoad<{items:any[]}>("/api/backtests");
+ return <><Header title="Backtest analytics" sub="Stored historical strategy evaluations. Only real stored runs are displayed."/><section className="panel">{loading?<Loading/>:error?<Empty title="Backtest results unavailable" copy={error}/>:data?.items.length?<GenericTable rows={data.items}/>:<Empty title="No backtests recorded" copy="No real-data backtest has been stored yet. Backtest metrics will appear here after an evaluation run."/>}</section></>;
+}
+function Exports() {
+ return <><Header title="Exports" sub="Download datasets currently stored in the production database."/><div className="export-grid">{[{name:"Daily quotes",url:"/api/export/quotes",note:"All stored daily counter observations."},{name:"Model rankings",url:"/api/export/rankings",note:"Stored model predictions and risk ranks."},{name:"Backtest results",url:"/api/export/backtests",note:"Stored historical evaluation results."}].map(x=><div className="panel export-card" key={x.url}><div className="stat-icon"><Database size={17}/></div><h2>{x.name}</h2><p>{x.note}</p><a className="btn" href={x.url}>Download CSV</a></div>)}</div></>;
+}
+
 function Shell() {
  const [open,setOpen]=useState(false); const loc=useLocation(); useEffect(()=>setOpen(false),[loc.pathname]);
- return <div className="shell"><aside className={open?"sidebar open":"sidebar"}><Link to="/" className="brand"><div className="brand-mark">M</div><div><b>MSE QUANT</b><small>MARKET INTELLIGENCE</small></div></Link><div className="nav-label">WORKSPACE</div><nav>{nav.map(n=><NavLink end={n.to==="/"} key={n.to} to={n.to} className={({isActive})=>isActive?"nav-item active":"nav-item"}><n.icon size={17}/><span>{n.label}</span><ChevronRight className="nav-chevron" size={14}/></NavLink>)}</nav><div className="side-bottom"><div className="side-status"><span/> API workspace</div><small>Market data sourced from official MSE publications.</small></div></aside><main className="main"><header className="mobile-head"><button onClick={()=>setOpen(!open)}>{open?<X/>:<Menu/>}</button><b>MSE QUANT</b><span className="live-pill"><span/> Live</span></header><div className="content"><Routes><Route path="/" element={<Overview/>}/><Route path="/market" element={<Market/>}/><Route path="/securities" element={<Securities/>}/><Route path="/analytics" element={<Analytics/>}/><Route path="/portfolio" element={<Portfolio/>}/><Route path="/research" element={<Research/>}/><Route path="/data-health" element={<Health/>}/><Route path="*" element={<Overview/>}/></Routes><footer>© {new Date().getFullYear()} MSE Quant <span>Research and decision support · Not investment advice</span></footer></div></main></div>;
+ return <div className="shell"><aside className={open?"sidebar open":"sidebar"}><Link to="/" className="brand"><div className="brand-mark">M</div><div><b>MSE QUANT</b><small>MARKET INTELLIGENCE</small></div></Link><div className="nav-label">WORKSPACE</div><nav>{nav.map(n=><NavLink end={n.to==="/"} key={n.to} to={n.to} className={({isActive})=>isActive?"nav-item active":"nav-item"}><n.icon size={17}/><span>{n.label}</span><ChevronRight className="nav-chevron" size={14}/></NavLink>)}</nav><div className="side-bottom"><div className="side-status"><span/> API workspace</div><small>Market data sourced from official MSE publications.</small></div></aside><main className="main"><header className="mobile-head"><button onClick={()=>setOpen(!open)}>{open?<X/>:<Menu/>}</button><b>MSE QUANT</b><span className="live-pill"><span/> Live</span></header><div className="content"><Routes><Route path="/" element={<Overview/>}/><Route path="/market" element={<Market/>}/><Route path="/securities" element={<Securities/>}/><Route path="/analytics" element={<Analytics/>}/><Route path="/rankings" element={<Rankings/>}/><Route path="/portfolio" element={<Portfolio/>}/><Route path="/portfolio-construction" element={<PortfolioConstruction/>}/><Route path="/order-blotter" element={<OrderBlotter/>}/><Route path="/backtests" element={<Backtests/>}/><Route path="/research" element={<Research/>}/><Route path="/data-health" element={<Health/>}/><Route path="/exports" element={<Exports/>}/><Route path="*" element={<Overview/>}/></Routes><footer>© {new Date().getFullYear()} MSE Quant <span>Research and decision support · Not investment advice</span></footer></div></main></div>;
 }
 export default function App(){return <Shell/>;}
