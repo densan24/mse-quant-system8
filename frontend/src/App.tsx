@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import { Activity, ArrowDownRight, ArrowUpRight, BarChart3, BriefcaseBusiness, ChevronRight, CircleHelp, Database, FileChartColumnIncreasing, Gauge, Landmark, LayoutDashboard, Menu, RefreshCw, Search, ShieldCheck, TrendingUp, X } from "lucide-react";
-import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { api, Quote, Summary } from "./api";
 
 const nav = [
@@ -57,9 +57,18 @@ function Market() {
   const [ticker,setTicker] = useState(""); const [page,setPage] = useState(0);
   const path = `/api/quotes?limit=50&offset=${page*50}${ticker ? `&ticker=${encodeURIComponent(ticker)}` : ""}`;
   const {data,error,loading} = useLoad<{items:Quote[];total:number}>(path);
-  return <><Header title="Market data" sub="Daily equity prices and traded volumes recorded from official MSE reports."/>
+  const sessionData=useLoad<{items:{date:string;counters:number;volume:number;turnover_mwk:number}[]}>("/api/sessions?year=2026&limit=300");
+  const seriesTicker=ticker || data?.items[0]?.ticker || "NBM";
+  const series=useLoad<{items:{date:string;close:number;volume:number}[]}>("/api/series?ticker="+encodeURIComponent(seriesTicker)+"&limit=252");
+  return <><Header title="Market data" sub="Daily equity prices, volumes and trading-session history recorded from official MSE reports."/>
     <div className="filters"><div className="search"><Search size={16}/><input value={ticker} onChange={e=>{setTicker(e.target.value.toUpperCase());setPage(0)}} placeholder="Filter by counter (e.g. NBM)"/></div><span>{data?.total ?? "—"} records</span></div>
     <section className="panel">{loading ? <Loading/> : error ? <Empty title="Unable to load market data" copy={error}/> : data?.items.length ? <><QuoteTable rows={data.items}/><div className="pager"><button className="btn ghost" disabled={page===0} onClick={()=>setPage(p=>p-1)}>Previous</button><span>Page {page+1}</span><button className="btn ghost" disabled={(page+1)*50>=data.total} onClick={()=>setPage(p=>p+1)}>Next</button></div></> : <Empty title="No matching records" copy="No observations match this filter. Try another counter or clear the filter."/>}</section>
+    <section className="panel chart-panel"><div className="panel-head"><div><h2>{seriesTicker} historical price and volume</h2><p>Only stored observations are plotted; gaps are not interpolated.</p></div></div>
+      {series.loading?<Loading/>:series.error?<Empty title="Series unavailable" copy={series.error}/>:series.data?.items.length>1?<div className="chart-pair"><div><b>Closing price (MWK)</b><ResponsiveContainer width="100%" height={250}><LineChart data={series.data.items}><CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e6e2d5"/><XAxis dataKey="date" tick={{fontSize:10}} minTickGap={35}/><YAxis tick={{fontSize:10}} domain={["auto","auto"]}/><Tooltip/><Line type="monotone" dataKey="close" stroke="#145b3b" strokeWidth={2.5} dot={false}/></LineChart></ResponsiveContainer></div><div><b>Daily volume</b><ResponsiveContainer width="100%" height={250}><BarChart data={series.data.items}><CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e6e2d5"/><XAxis dataKey="date" tick={{fontSize:10}} minTickGap={35}/><YAxis tick={{fontSize:10}}/><Tooltip/><Bar dataKey="volume" fill="#78966d"/></BarChart></ResponsiveContainer></div></div>:<Empty title="More history needed for charts" copy="At least two genuine sessions for this counter are needed. No interpolated points are shown."/>}
+    </section>
+    <section className="panel"><div className="panel-head"><div><h2>2026 trading sessions</h2><p>Dates and counters from actual stored records, not inferred weekdays.</p></div><span>{sessionData.data?.items.length ?? "—"} sessions</span></div>
+      {sessionData.loading?<Loading/>:sessionData.error?<Empty title="Session coverage unavailable" copy={sessionData.error}/>:sessionData.data?.items.length?<div className="table-wrap"><table><thead><tr><th>Trading date</th><th>Counters</th><th>Volume</th><th>Turnover (MWK)</th></tr></thead><tbody>{sessionData.data.items.map(x=><tr key={x.date}><td>{x.date}</td><td>{x.counters}</td><td>{num(x.volume)}</td><td>{money(x.turnover_mwk)}</td></tr>)}</tbody></table></div>:<Empty title="No 2026 sessions loaded" copy="The session list will populate as verified reports are imported."/>}
+    </section>
   </>;
 }
 function Securities() {
