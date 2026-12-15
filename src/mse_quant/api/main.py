@@ -110,6 +110,8 @@ def summary() -> dict:
             "SELECT index_date, masi, dsi, fsi FROM masi_index ORDER BY index_date DESC LIMIT 1"
         ).fetchone()
         result["retrieval"] = retrieval_status(con)
+        from mse_quant.monitoring.paper_trading import status as paper_status
+        result["paper_trading"] = paper_status(con, "default")
         for source in result["retrieval"].values():
             if source.get("rows") is not None:
                 source["rows"] = int(source["rows"])
@@ -167,6 +169,13 @@ def securities() -> dict:
         """).fetchall()
     return {"items": [{"ticker": r[0], "date": str(r[1]), "close": r[2], "volume": r[3], "turnover_mwk": r[4]}
                       for r in rows]}
+
+
+@app.get("/api/macro")
+def macro() -> dict:
+    with reader() as con:
+        frame = con.execute("SELECT * FROM macro_indicators ORDER BY date DESC").df()
+    return {"items": json.loads(frame.to_json(orient="records", date_format="iso"))}
 
 
 @app.get("/api/series")
