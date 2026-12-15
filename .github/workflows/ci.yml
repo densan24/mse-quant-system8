@@ -12,3 +12,9 @@ jobs:
       - run: PYTHONPATH=src pytest -q
       - run: bandit -q -r src -ll
       - run: pip-audit -r requirements.txt || true
+
+      - uses: actions/setup-node@v4
+        with: {node-version: "22"}
+      - run: npm install --no-audit --no-fund && npm run typecheck && npm run build
+        working-directory: frontend
+      - run: docker build -t mse-quant-system:ci .

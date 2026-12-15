@@ -1,30 +1,75 @@
 # MSE Quant System
 
-Quantitative prediction and portfolio construction for the Malawi Stock Exchange. Research/decision-support only: it never places orders.
+MSE Quant is a Malawi Stock Exchange market-data and quantitative research workspace. It is research and decision-support software; it does not place trades.
 
-**Honest status:** all code paths are implemented and tested on SYNTHETIC test data only. No live MSE/RBM source has been verified (build sandbox had no access), no real data is loaded, and no model performance on real data exists. See PROJECT_STATUS.md.
+## Architecture
+- Frontend: React, TypeScript and Vite in frontend/.
+- API: FastAPI in src/mse_quant/api/, serving JSON endpoints and the compiled React app.
+- Storage: DuckDB on the Railway persistent volume at /data/mse.duckdb.
+- Retrieval: official MSE mainboard HTML and official daily stock-news PDFs, with source provenance and audit history.
+- Scheduler: one in-process APScheduler worker at 17:30 Africa/Blantyre, Monday-Friday. Production uses one Uvicorn worker and a persistent lock to protect DuckDB's single-writer model.
 
-## Install
-```
-python3.11+ -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt && pip install -e .   # or: export PYTHONPATH=src
-cp .env.example .env
-```
-## Initialise DB
-`python init_db.py` (idempotent; DuckDB at data/database/mse.duckdb)
-## Configure (required before real use)
-1. `config/data_sources.yaml`: set `listing_url` for each source after confirming it in a browser, check robots/terms, then `status: verified` only after a live fetch+parse works.
-2. `config/mse_pdf_rules.yaml`: adjust `row_regex` to the real daily PDF layout.
-3. `config/transaction_costs.yaml`: fill brokerage / MSE levy / stamp duty rates from official schedules. Left null on purpose: the blotter refuses to run until set.
-4. Insert known corporate actions into `corporate_actions` (see RUNBOOK).
-## Run
-- Dashboard: `streamlit run app.py`
-- Daily job once: `python run_daily.py --once`; scheduler (16:45 Africa/Blantyre, configurable): `python run_daily.py --schedule`
-- Tests: `PYTHONPATH=src pytest -q`
-## Workflow
-ingest -> validate -> DuckDB -> features (`features/pipeline.py`) -> walk-forward eval (`models/validation.py`) -> train/predict (`pipeline.py`) -> optimize (`portfolio/optimizer.py`) -> blotter -> paper trading (`monitoring/paper_trading.py`).
-## Troubleshooting
-- "source not verified": expected until configured. - "transaction cost rates not configured": fill the YAML. - `OptimizationError`: constraints infeasible; nothing is substituted.
+## Local development
+Install Python dependencies:
+    python3.11+ -m venv .venv
+    source .venv/bin/activate
+    pip install -r requirements.txt
+    export PYTHONPATH=src
+    export MSE_DB_PATH=./data/database/mse.duckdb
 
-## Data sources
-Quotes come from the official MSE mainboard HTML (`mse_quant.ingestion.mse_mainboard`) and the daily PDF report (`ingest_mse`, high/low and MASI/DSI/FSI). Both merge NULL-safely into DuckDB. See RUNBOOK.md for commands, robots handling and the operator-only snapshot backfill. The dashboard shows only stored rows; the 252-session model gate is unchanged.
+Run the API:
+    uvicorn mse_quant.api.main:app --host 0.0.0.0 --port 8080 --workers 1
+
+In another terminal:
+    cd frontend
+    npm install
+    npm run dev
+
+Vite proxies /api to the local API at port 8080. Production builds the frontend in the multi-stage Dockerfile and FastAPI serves frontend/dist.
+
+## Historical 2026 import
+The official MSE reports archive exposes dated daily reports for 2026. The importer discovers dates from actual Daily Reports listing rows, not from weekdays.
+
+Dry-run (downloads and validates, does not write quote rows):
+    PYTHONPATH=src python -m mse_quant.ingestion.sessions --year 2026 --db /data/mse.duckdb
+
+Apply the validated sessions:
+    PYTHONPATH=src python -m mse_quant.ingestion.sessions --year 2026 --apply --db /data/mse.duckdb
+
+Each PDF is checked against the listing's published date and the date printed inside the report. Imports are idempotent and each session is committed independently. Progress is written to mse-2026-backfill-status.json beside the database. Failed reports are listed; no dates or prices are fabricated.
+
+For the production one-time startup import, set MSE_BACKFILL_2026_ON_START=1. A completion marker in the persistent data directory prevents the import from running again after successful completion. Monitor GET /api/backfill-status?year=2026.
+
+## Daily retrieval
+The API process schedules MSE retrieval at 17:30 Africa/Blantyre on weekdays (15:30 UTC). The job fetches the current mainboard and newest daily PDF, respects robots.txt and source rate limits, and uses a persistent lock/marker to prevent overlapping or duplicate daily runs. Optional failure webhook: MSE_ALERT_WEBHOOK_URL.
+
+Only source-reported trading dates are stored. Weekends, holidays and non-trading days do not create empty or synthetic sessions.
+
+## API endpoints
+- GET /api/health
+- GET /api/summary
+- GET /api/quotes?ticker=NBM&limit=100&offset=0
+- GET /api/sessions?year=2026 and /api/macro
+- GET /api/schedule
+- GET /api/securities
+- GET /api/series?ticker=NBM
+- GET /api/indices
+- GET /api/ingestion
+- GET /api/backfill-status?year=2026
+- GET /api/portfolio and /api/portfolio/config
+- POST /api/portfolio/construct and GET /api/portfolio/latest
+- GET /api/rankings, /api/backtests, /api/health-details, /api/schedule
+- GET /api/export/quotes|rankings|backtests?format=csv|pdf
+
+## Research guardrails
+- All visible market values come from DuckDB records; empty states are explicit.
+- The 252 genuine trading-session threshold remains in force before model training/prediction.
+- Historical imports and daily retrieval preserve provenance and are idempotent.
+- No raw MSE PDFs/HTML snapshots or bulk quote exports are committed to GitHub.
+- Verify MSE publication terms and any commercial-use restrictions before redistribution or commercial use.
+
+## Tests
+    PYTHONPATH=src pytest -q
+    ruff check src tests *.py
+    bandit -q -r src -ll
+    cd frontend && npm install && npm run typecheck && npm run build

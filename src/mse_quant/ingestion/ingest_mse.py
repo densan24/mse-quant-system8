@@ -110,14 +110,16 @@ def ingest_pdf(con, pdf_bytes: bytes, url: str, archive_root: Path, fetched_at: 
 
 def run(db_path: str) -> dict:
     con = connect(db_path)
-    migrate(con)
-    fetched_at = datetime.now(UTC).replace(tzinfo=None)
-    with httpx.Client(headers={"User-Agent": UA}, follow_redirects=True) as client:
-        listing = latest_daily_report(_get(client, LISTING_URL).text)
-        pdf = _get(client, listing["url"]).content
-    result = ingest_pdf(con, pdf, listing["url"], Path(db_path).parent / "archive", fetched_at)
-    con.close()
-    return {**result, "url": listing["url"], "listing_title": listing["title"]}
+    try:
+        migrate(con)
+        fetched_at = datetime.now(UTC).replace(tzinfo=None)
+        with httpx.Client(headers={"User-Agent": UA}, follow_redirects=True) as client:
+            listing = latest_daily_report(_get(client, LISTING_URL).text)
+            pdf = _get(client, listing["url"]).content
+        result = ingest_pdf(con, pdf, listing["url"], Path(db_path).parent / "archive", fetched_at)
+        return {**result, "url": listing["url"], "listing_title": listing["title"]}
+    finally:
+        con.close()
 
 
 def main() -> int:
