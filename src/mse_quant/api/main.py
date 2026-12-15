@@ -15,7 +15,8 @@ from typing import Iterator
 
 import duckdb
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
+from pydantic import BaseModel, Field
 from fastapi.staticfiles import StaticFiles
 
 from mse_quant.data.database import connect, migrate
@@ -208,6 +209,126 @@ def portfolio() -> dict:
     with reader() as con:
         rows = con.execute("SELECT DISTINCT portfolio_id FROM portfolio_holdings ORDER BY portfolio_id").fetchall()
     return {"items": [r[0] for r in rows], "note": "Only saved portfolio holdings are shown; no sample portfolios are generated."}
+
+
+
+class PortfolioRequest(BaseModel):
+    profile: str = "moderate"
+    capital_mwk: float = Field(default=5_000_000, ge=500_000, le=500_000_000)
+    cash_mwk: float = Field(default=5_000_000, ge=0)
+    adv_fraction: float = Field(default=0.20, ge=0.05, le=0.50)
+    alpha_scale: float = Field(default=0.02, ge=0.001, le=0.20)
+    holdings: dict[str, int] = Field(default_factory=dict)
+
+
+@app.get("/api/rankings")
+def rankings() -> dict:
+    with reader() as con:
+        frame = con.execute(
+            "SELECT run_date, ticker, predicted_excess_return, liquidity_score, risk_rank "
+            "FROM model_predictions WHERE run_date=(SELECT max(run_date) FROM model_predictions) "
+            "ORDER BY risk_rank"
+        ).df()
+    return {"items": json.loads(frame.to_json(orient="records", date_format="iso"))}
+
+
+@app.get("/api/backtests")
+def backtests() -> dict:
+    with reader() as con:
+        frame = con.execute("SELECT * FROM backtest_results ORDER BY run_ts DESC").df()
+    return {"items": json.loads(frame.to_json(orient="records", date_format="iso"))}
+
+
+@app.get("/api/portfolio/config")
+def portfolio_config() -> dict:
+    from dataclasses import asdict
+    from mse_quant.portfolio.risk_profiles import load_profiles
+    from mse_quant.portfolio.transaction_costs import CostConfigError, load_schedule
+
+    profiles = {name: asdict(profile) for name, profile in load_profiles().items()}
+    try:
+        costs = asdict(load_schedule())
+        cost_status = {"available": True, "schedule": costs}
+    except CostConfigError as exc:
+        cost_status = {"available": False, "reason": str(exc)}
+    return {"profiles": profiles, "costs": cost_status}
+
+
+@app.post("/api/portfolio/construct")
+def construct_portfolio(request: PortfolioRequest) -> dict:
+    import pandas as pd
+    from mse_quant import pipeline
+    from mse_quant.portfolio.optimizer import OptimizationError
+    from mse_quant.portfolio.risk_profiles import load_profiles
+    from mse_quant.portfolio.transaction_costs import CostConfigError, load_schedule
+
+    profiles = load_profiles()
+    if request.profile not in profiles:
+        raise HTTPException(status_code=422, detail="Unknown risk profile")
+    con = connect(DB_PATH)
+    try:
+        panels = pipeline.load_panels(con)
+        if panels is None:
+            raise HTTPException(status_code=409, detail="No sufficient genuine market panels are available yet")
+        predictions = con.execute(
+            "SELECT ticker, predicted_excess_return FROM model_predictions "
+            "WHERE run_date=(SELECT max(run_date) FROM model_predictions)"
+        ).df()
+        if predictions.empty:
+            raise HTTPException(status_code=409, detail="No validated model predictions are stored")
+        try:
+            result, blotter, covariance = pipeline.construct(
+                con, panels, predictions.set_index("ticker").predicted_excess_return, profiles[request.profile],
+                request.capital_mwk, {k.upper(): v for k, v in request.holdings.items()},
+                request.cash_mwk, load_schedule(), request.alpha_scale, request.adv_fraction,
+            )
+        except (OptimizationError, CostConfigError, RuntimeError, ValueError) as exc:
+            raise HTTPException(status_code=409, detail=f"{type(exc).__name__}: {exc}") from exc
+        allocation = result.weights.rename("target_weight").rename_axis("ticker").reset_index()
+        orders = blotter.orders
+        return {
+            "as_of": str(panels.close.index[-1].date()),
+            "profile": request.profile,
+            "allocation": json.loads(allocation.to_json(orient="records")),
+            "orders": json.loads(orders.to_json(orient="records")),
+            "tbill_cash_weight": float(result.tbill_cash_weight),
+            "residual_cash_mwk": float(blotter.residual_cash),
+            "tbill_target_mwk": float(blotter.tbill_target_mwk),
+            "estimated_costs_mwk": float(blotter.total_costs),
+            "warnings": list(result.warnings) + list(blotter.warnings),
+            "excluded_from_covariance": list(covariance.excluded),
+            "covariance_notes": list(covariance.notes),
+        }
+    finally:
+        con.close()
+
+
+@app.get("/api/health-details")
+def health_details() -> dict:
+    from mse_quant.data.status import retrieval_status
+    from mse_quant.ingestion.source_registry import load_sources
+    from mse_quant.monitoring import health_checks as H
+
+    with reader() as con:
+        return {"database": H.db_health(con), "freshness": H.data_freshness(con),
+                "sources": H.scraper_health(load_sources()), "model": H.model_health(con),
+                "retrieval": retrieval_status(con)}
+
+
+@app.get("/api/export/{dataset}")
+def export_dataset(dataset: str):
+    allowed = {
+        "quotes": "SELECT * FROM raw_daily_quotes ORDER BY trade_date DESC, ticker",
+        "rankings": "SELECT * FROM model_predictions ORDER BY run_date DESC, risk_rank",
+        "backtests": "SELECT * FROM backtest_results ORDER BY run_ts DESC",
+    }
+    if dataset not in allowed:
+        raise HTTPException(status_code=404, detail="Unknown export dataset")
+    with reader() as con:
+        frame = con.execute(allowed[dataset]).df()
+    csv = frame.to_csv(index=False)
+    return StreamingResponse(iter([csv]), media_type="text/csv",
+                             headers={"Content-Disposition": f'attachment; filename="mse-{dataset}.csv"'})
 
 
 if FRONTEND_DIST.exists():
