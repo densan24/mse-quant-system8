@@ -5,7 +5,9 @@ observations are served by this API.
 """
 from __future__ import annotations
 
+import json
 import os
+import threading
 from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
@@ -22,17 +24,45 @@ from mse_quant.ingestion.scheduler import start_scheduler, stop_scheduler
 
 DB_PATH = Path(os.getenv("MSE_DB_PATH", "/data/mse.duckdb"))
 FRONTEND_DIST = Path(__file__).resolve().parents[3] / "frontend" / "dist"
+_backfill_thread: threading.Thread | None = None
 
 
 @contextmanager
 def reader() -> Iterator[duckdb.DuckDBPyConnection]:
     if not DB_PATH.exists():
         raise HTTPException(status_code=503, detail="Market database has not been initialized")
+    # Read-only by application convention; same-process DuckDB connections allow the
+    # scheduler to write while API requests query committed snapshots.
     con = duckdb.connect(str(DB_PATH))
     try:
         yield con
     finally:
         con.close()
+
+
+def _launch_2026_backfill() -> None:
+    """Opt-in one-shot historical import, enabled only by a Railway environment variable."""
+    global _backfill_thread
+    if os.getenv("MSE_BACKFILL_2026_ON_START") != "1":
+        return
+    marker = DB_PATH.parent / "mse-2026-backfill-complete.json"
+    if marker.exists():
+        return
+
+    def worker() -> None:
+        try:
+            from mse_quant.ingestion.sessions import run
+            result = run(2026, str(DB_PATH), apply=True)
+            if result.get("complete"):
+                marker.write_text(json.dumps({"complete": True, "completed_at": result.get("updated_at"),
+                                              "candidate_sessions": result.get("candidate_sessions"),
+                                              "written_sessions": result.get("written_count")}))
+        except Exception:
+            import logging
+            logging.getLogger("mse_quant.backfill").exception("2026 MSE historical backfill failed")
+
+    _backfill_thread = threading.Thread(target=worker, name="mse-2026-backfill", daemon=True)
+    _backfill_thread.start()
 
 
 app = FastAPI(title="MSE Quant API", version="2.0.0")
@@ -46,6 +76,7 @@ def startup() -> None:
     finally:
         con.close()
     start_scheduler(str(DB_PATH))
+    _launch_2026_backfill()
 
 
 @app.on_event("shutdown")
@@ -64,7 +95,7 @@ def health() -> dict:
 def summary() -> dict:
     with reader() as con:
         result = quote_summary(con)
-        result["indices"] = con.execute(
+        index_count, index_latest = con.execute(
             "SELECT count(*), max(index_date) FROM masi_index"
         ).fetchone()
         result["latest_index"] = con.execute(
@@ -73,8 +104,7 @@ def summary() -> dict:
         result["retrieval"] = retrieval_status(con)
         result["model"] = {"minimum_sessions": MIN_MODEL_SESSIONS,
                            "ready": result["sessions"] >= MIN_MODEL_SESSIONS}
-        result["indices"] = {"rows": result["indices"][0],
-                             "latest_date": str(result["indices"][1]) if result["indices"][1] else None}
+        result["indices"] = {"rows": index_count, "latest_date": str(index_latest) if index_latest else None}
         if result["latest_index"]:
             result["latest_index"] = {"date": str(result["latest_index"][0]), "masi": result["latest_index"][1],
                                       "dsi": result["latest_index"][2], "fsi": result["latest_index"][3]}
@@ -86,11 +116,14 @@ def quotes(ticker: str | None = None, start: date | None = None, end: date | Non
            limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0)) -> dict:
     clauses, params = [], []
     if ticker:
-        clauses.append("ticker = ?"); params.append(ticker.upper())
+        clauses.append("ticker = ?")
+        params.append(ticker.upper())
     if start:
-        clauses.append("trade_date >= ?"); params.append(start)
+        clauses.append("trade_date >= ?")
+        params.append(start)
     if end:
-        clauses.append("trade_date <= ?"); params.append(end)
+        clauses.append("trade_date <= ?")
+        params.append(end)
     where = " WHERE " + " AND ".join(clauses) if clauses else ""
     with reader() as con:
         total = con.execute("SELECT count(*) FROM raw_daily_quotes" + where, params).fetchone()[0]
@@ -157,6 +190,17 @@ def ingestion(limit: int = Query(50, ge=1, le=200)) -> dict:
         ).fetchall()
     return {"items": [{"source": r[0], "url": r[1], "fetched_at": str(r[2]), "status": r[3],
                        "rows": r[4], "message": r[5]} for r in rows]}
+
+
+@app.get("/api/backfill-status")
+def backfill_status(year: int = Query(2026, ge=2000, le=2100)) -> dict:
+    path = DB_PATH.parent / f"mse-{year}-backfill-status.json"
+    marker = DB_PATH.parent / f"mse-{year}-backfill-complete.json"
+    if marker.exists():
+        return json.loads(marker.read_text())
+    if path.exists():
+        return json.loads(path.read_text())
+    return {"year": year, "status": "not_started", "candidate_sessions": 0, "processed_sessions": 0}
 
 
 @app.get("/api/portfolio")
