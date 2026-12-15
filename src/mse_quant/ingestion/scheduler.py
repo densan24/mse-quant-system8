@@ -25,12 +25,11 @@ _scheduler: BackgroundScheduler | None = None
 def _alert(payload: dict) -> None:
     """Optional operator alert; never fail ingestion because a webhook is unavailable."""
     url = os.getenv("MSE_ALERT_WEBHOOK_URL")
-    if not url:
-        return
-    try:
-        httpx.post(url, json=payload, timeout=8.0)
-    except httpx.HTTPError:
-        LOG.exception("Could not deliver MSE ingestion alert webhook")
+    if url:
+        try:
+            httpx.post(url, json=payload, timeout=8.0)
+        except httpx.HTTPError:
+            LOG.exception("Could not deliver MSE ingestion alert webhook")
     try:
         from mse_quant.monitoring.alerts import alert
         alert("MSE daily retrieval " + str(payload.get("status", "failed")), json.dumps(payload, default=str))
