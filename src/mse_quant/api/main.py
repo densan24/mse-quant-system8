@@ -225,12 +225,17 @@ class PortfolioRequest(BaseModel):
 @app.get("/api/rankings")
 def rankings() -> dict:
     with reader() as con:
+        sessions_count = con.execute("SELECT count(DISTINCT trade_date) FROM raw_daily_quotes").fetchone()[0]
+        if sessions_count < MIN_MODEL_SESSIONS:
+            return {"items": [], "model_ready": False, "sessions": sessions_count,
+                    "minimum_sessions": MIN_MODEL_SESSIONS}
         frame = con.execute(
             "SELECT run_date, ticker, predicted_excess_return, liquidity_score, risk_rank "
             "FROM model_predictions WHERE run_date=(SELECT max(run_date) FROM model_predictions) "
             "ORDER BY risk_rank"
         ).df()
-    return {"items": json.loads(frame.to_json(orient="records", date_format="iso"))}
+    return {"items": json.loads(frame.to_json(orient="records", date_format="iso")),
+            "model_ready": True, "sessions": sessions_count, "minimum_sessions": MIN_MODEL_SESSIONS}
 
 
 @app.get("/api/backtests")
@@ -267,6 +272,9 @@ def construct_portfolio(request: PortfolioRequest) -> dict:
         raise HTTPException(status_code=422, detail="Unknown risk profile")
     con = connect(DB_PATH)
     try:
+        sessions_count = con.execute("SELECT count(DISTINCT trade_date) FROM raw_daily_quotes").fetchone()[0]
+        if sessions_count < MIN_MODEL_SESSIONS:
+            raise HTTPException(status_code=409, detail=f"Model training gate: {sessions_count} genuine sessions stored; {MIN_MODEL_SESSIONS} required")
         panels = pipeline.load_panels(con)
         if panels is None:
             raise HTTPException(status_code=409, detail="No sufficient genuine market panels are available yet")
