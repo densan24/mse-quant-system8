@@ -345,7 +345,7 @@ def health_details() -> dict:
 
 
 @app.get("/api/export/{dataset}")
-def export_dataset(dataset: str):
+def export_dataset(dataset: str, format: str = Query("csv", pattern="^(csv|pdf)$")):
     allowed = {
         "quotes": "SELECT * FROM raw_daily_quotes ORDER BY trade_date DESC, ticker",
         "rankings": "SELECT * FROM model_predictions ORDER BY run_date DESC, risk_rank",
@@ -355,6 +355,11 @@ def export_dataset(dataset: str):
         raise HTTPException(status_code=404, detail="Unknown export dataset")
     with reader() as con:
         frame = con.execute(allowed[dataset]).df()
+    if format == "pdf":
+        from mse_quant.utils.export import to_pdf_bytes
+        payload = to_pdf_bytes(frame, f"MSE Quant {dataset}")
+        return StreamingResponse(iter([payload]), media_type="application/pdf",
+                                 headers={"Content-Disposition": f'attachment; filename="mse-{dataset}.pdf"'})
     csv = frame.to_csv(index=False)
     return StreamingResponse(iter([csv]), media_type="text/csv",
                              headers={"Content-Disposition": f'attachment; filename="mse-{dataset}.csv"'})
