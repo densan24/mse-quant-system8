@@ -17,3 +17,7 @@ streamlit==1.68.0
 joblib==1.6.0
 pytest==9.2.0
 ruff==0.17.6
+
+fastapi>=0.115,<1
+uvicorn[standard]>=0.34,<1
+apscheduler>=3.10,<4
