@@ -119,3 +119,16 @@ def stop_scheduler() -> None:
     if _scheduler is not None:
         _scheduler.shutdown(wait=False)
         _scheduler = None
+
+
+def scheduler_status() -> dict:
+    """Expose the configured schedule and its next local execution time."""
+    job = _scheduler.get_job("mse-daily-post-close") if _scheduler is not None else None
+    next_run = job.next_run_time if job else None
+    return {
+        "enabled": job is not None,
+        "timezone": "Africa/Blantyre",
+        "schedule": "Monday-Friday at 17:30",
+        "next_run": next_run.isoformat() if next_run else None,
+        "max_instances": 1,
+    }
