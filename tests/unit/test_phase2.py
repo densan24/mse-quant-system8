@@ -11,7 +11,6 @@ from mse_quant.data.corporate_actions import adjust_ticker
 from mse_quant.data.database import connect, migrate
 from mse_quant.data.schemas import CorporateAction, DailyQuote
 from mse_quant.data.validation import validate_corporate_actions, validate_quotes
-from mse_quant.ingestion.mse_pdf_parser import parse_lines
 from mse_quant.ingestion.mse_scraper import archive
 
 
@@ -67,12 +66,6 @@ def test_stale_prices_not_returns():
     assert np.isnan(r.genuine_return.iloc[1]) and np.isnan(r.genuine_return.iloc[2])
     assert r.genuine_return.iloc[3] == pytest.approx(0.0)
     assert r.volume.iloc[1] == 0 and r.close.iloc[1] == 10  # raw preserved
-
-def test_parser_rules_and_rejects():
-    rules = {"row_regex": r"^(?P<ticker>[A-Z]+)\s+(?P<open>[\d,\.]+)\s+(?P<high>[\d,\.]+)\s+(?P<low>[\d,\.]+)\s+(?P<close>[\d,\.]+)\s+(?P<volume>[\d,]+)",
-             "numeric_fields": ["open", "high", "low", "close", "volume"]}
-    rows, rej = parse_lines(["TST 1,000.5 1,010 990 1,005 2,500", "header junk"], date(2024, 1, 2), rules)
-    assert rows[0]["close"] == 1005.0 and rows[0]["volume"] == 2500 and rej == ["header junk"]
 
 def test_archive_name_and_checksum(tmp_path):
     m = archive(b"abc", "2024-01-02", root=tmp_path)

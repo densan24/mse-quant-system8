@@ -48,9 +48,23 @@ def run_once(cfg: dict) -> dict:
     health = {"db": H.db_health(con), "scrapers": H.scraper_health(srcs), "freshness": H.data_freshness(con)}
     logger.info("health {}", health)
     # 3-8: retrieval/parse/validate/insert. Needs verified sources; otherwise recorded as a precise blocker.
-    step("retrieve_mse", lambda: retry(lambda: require_verified("mse_daily", srcs)))
+    def _ingest():
+        require_verified("mse_daily", srcs)
+        from mse_quant.ingestion.ingest_mse import run as ingest_run
+        con.close()  # single-writer DuckDB: ingestion opens its own connection
+        try:
+            return ingest_run(os.getenv("MSE_DB_PATH", cfg["database"]["path"]))
+        finally:
+            pass
+    step("retrieve_mse", lambda: retry(_ingest, n=2))
+    con = connect(os.getenv("MSE_DB_PATH", cfg["database"]["path"]))
     step("retrieve_rbm", lambda: retry(lambda: require_verified("rbm_tbills", srcs)))
+    sessions = con.execute("SELECT count(DISTINCT trade_date) FROM raw_daily_quotes").fetchone()[0]
+    min_sessions = cfg.get("model", {}).get("min_sessions_to_train", 252)
     panels = step("load_panels", lambda: pipeline.load_panels(con))
+    if sessions < min_sessions:
+        results["model"] = f"BLOCKED: {sessions} genuine trading session(s) stored; need >= {min_sessions} before any training/prediction"
+        panels = None
     if panels is not None:
         q = con.execute("SELECT * FROM raw_daily_quotes").df()
         issues = validate_quotes(q, cfg["validation"]["extreme_move_flag_pct"])
@@ -69,7 +83,7 @@ def run_once(cfg: dict) -> dict:
                 except CostConfigError as e:
                     results["portfolio"] = f"BLOCKED: {e}"; failures.append("portfolio")
     else:
-        results.setdefault("features", "skipped: no panel data")
+        results.setdefault("features", "skipped: insufficient or missing panel data")
     results["coverage"] = str(coverage_report(con)["quotes"])
     health["model"] = H.model_health(con)
     if failures:

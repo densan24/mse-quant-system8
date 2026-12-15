@@ -6,18 +6,18 @@ sources:
   # --- MSE daily report (PDF). Either give listing_url (page that links to the PDFs) or url_template. ---
   mse_daily:
     base: "https://mse.co.mw"
-    listing_url: null            # page that links to daily report PDFs
+    listing_url: "https://mse.co.mw/market/reports"   # verified 2026-12-15: rows of 'Daily Reports' link to report PDFs (robots.txt: Disallow empty)
     url_template: null           # alternative, e.g. "https://.../daily-{d:%Y-%m-%d}.pdf" ({d} = trade date)
     link_regex: '(?i)\.pdf(\?.*)?$'   # which links on the listing page are reports (ASSUMPTION, tune after inspecting the page)
     pick: first                  # first|last matching link when no date is found in a link (ASSUMPTION: newest first)
-    status: unverified
+    status: verified            # parsed real report 5298 (14/12/2026); see tests/unit/test_mse_ingestion.py
     rate_limit_s: 3
   # MASI/DSI/FSI come from the same daily report; kept as its own row for health reporting only.
   mse_index:
     base: "https://mse.co.mw"
-    listing_url: null
+    listing_url: "https://mse.co.mw/market/reports"
     derived_from: mse_daily
-    status: unverified
+    status: verified
     rate_limit_s: 3
   mse_announcements:
     base: "https://mse.co.mw"
