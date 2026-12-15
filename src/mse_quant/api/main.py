@@ -116,13 +116,17 @@ def quotes(ticker: str | None = None, start: date | None = None, end: date | Non
            limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0)) -> dict:
     symbol = ticker.upper() if ticker else None
     params = [symbol, symbol, start, start, end, end]
-    where = (" WHERE (? IS NULL OR ticker = ?) AND (? IS NULL OR trade_date >= ?) "
-             "AND (? IS NULL OR trade_date <= ?)")
     with reader() as con:
-        total = con.execute("SELECT count(*) FROM raw_daily_quotes" + where, params).fetchone()[0]
+        total = con.execute(
+            "SELECT count(*) FROM raw_daily_quotes "
+            "WHERE (? IS NULL OR ticker = ?) AND (? IS NULL OR trade_date >= ?) "
+            "AND (? IS NULL OR trade_date <= ?)", params,
+        ).fetchone()[0]
         rows = con.execute(
             "SELECT trade_date, ticker, open, high, low, close, volume, turnover_mwk "
-            "FROM raw_daily_quotes" + where + " ORDER BY trade_date DESC, ticker LIMIT ? OFFSET ?",
+            "FROM raw_daily_quotes WHERE (? IS NULL OR ticker = ?) "
+            "AND (? IS NULL OR trade_date >= ?) AND (? IS NULL OR trade_date <= ?) "
+            "ORDER BY trade_date DESC, ticker LIMIT ? OFFSET ?",
             [*params, limit, offset],
         ).fetchall()
     cols = ["trade_date", "ticker", "open", "high", "low", "close", "volume", "turnover_mwk"]
