@@ -1,0 +1,3 @@
+# Optional Frankensurf listing discovery adapter. Frankensurf >=0.52 requires Python >=3.12.
+# Keep this out of base Railway requirements until runtime and resource use are verified.
+frankensurf==0.52.0
