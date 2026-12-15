@@ -1,0 +1,56 @@
+"""Parser tests against text captured from the official MSE report 5298 (14/12/2026). See tests/fixtures/README.md."""
+from datetime import date
+from pathlib import Path
+
+from mse_quant.data.database import connect, migrate
+from mse_quant.ingestion import mse_pdf_parser as P
+from mse_quant.ingestion.ingest_mse import latest_daily_report, write_report
+
+LINES = (Path(__file__).parent.parent / "fixtures" / "mse_daily_report_5298_extracted.txt").read_text().splitlines()
+
+
+def test_parse_captured_report():
+    r = P.parse_report(LINES)
+    assert r["trade_date"] == date(2026, 12, 14)
+    assert len(r["quotes"]) == 17 and not r["rejected"]
+    q = {x["ticker"]: x for x in r["quotes"]}
+    assert q["FDHB"]["close"] == 419.41 and q["FDHB"]["high"] == 440.01 and q["FDHB"]["low"] == 410.0 and q["FDHB"]["volume"] == 19702
+    assert q["NICO"]["volume"] == 0 and q["NICO"]["high"] is None and q["NICO"]["close"] == 1299.79
+    assert q["OMU"]["close"] == 3300.0 and q["TNM"]["close"] == 18.05
+    assert r["checks"]["volume_sum"] == r["checks"]["weighted_average_volume"] == 247966
+    assert r["checks"]["volume_matches_report_total"]
+
+
+def test_prev_close_matches_report_ldcp_table():
+    q = {x["ticker"]: x for x in P.parse_report(LINES)["quotes"]}
+    assert q["NBM"]["prev_close"] == 8346.59 and q["FDHB"]["prev_close"] == 439.99
+
+
+def test_index_rows():
+    idx = {r["index_date"]: r for r in P.parse_report(LINES)["index"]}
+    assert idx[date(2026, 12, 14)]["masi"] == 442664.91 and idx[date(2026, 12, 14)]["fsi"] == 79712.17 and idx[date(2026, 12, 14)]["dsi"] == 331337.68
+    assert idx[date(2026, 12, 11)]["masi"] == 448344.99
+
+
+def test_bad_rows_rejected_not_dropped():
+    bad = [ln.replace("99.79 99.78 AIRTEL", "99.78 99.79 AIRTEL") if "AIRTEL" in ln else ln for ln in LINES]  # high<low
+    bad.insert(bad.index(next(x for x in bad if x.startswith("Weighted"))), "18 JUNK garbage")
+    r = P.parse_report(bad)
+    assert any("AIRTEL" in x["line"] and "high < low" in x["reason"] for x in r["rejected"])
+    assert any("JUNK" in x["line"] for x in r["rejected"])
+    assert not r["checks"]["volume_matches_report_total"]
+
+
+def test_write_is_idempotent():
+    con = connect(":memory:"); migrate(con)
+    r = P.parse_report(LINES)
+    write_report(con, r); write_report(con, r)
+    assert con.execute("select count(*) from raw_daily_quotes").fetchone()[0] == 17
+    assert con.execute("select count(*) from masi_index").fetchone()[0] == 2
+
+
+def test_listing_picks_newest_daily():
+    html = ('<tr> <td><span>Daily 11 December 2026</span></td> <td>Daily Reports</td> <td>11 December 2026</td> <td><a class="b" href="https://x/1"></a></td></tr>'
+            '<tr> <td><span>Daily 14 December 2026</span></td> <td>Daily Reports</td> <td>14 December 2026</td> <td><a class="b" href="https://x/2"></a></td></tr>'
+            '<tr> <td><span>Weekly</span></td> <td>Weekly Reports</td> <td>15 December 2026</td> <td><a class="b" href="https://x/3"></a></td></tr>')
+    assert latest_daily_report(html)["url"] == "https://x/2"

@@ -6,6 +6,7 @@ validation:
 features:
   horizon_days: 20
 model:
+  min_sessions_to_train: 252   # ~1 year of genuine sessions; below this the model stays blocked
   train_window_days: 756
   purge_days: 20
   retrain_interval_days: 20
