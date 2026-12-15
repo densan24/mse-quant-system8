@@ -16,9 +16,12 @@ from datetime import date, datetime
 from pathlib import Path
 
 _NUM = r"\d[\d,]*(?:\.\d+)?"
+# Negative financial metrics in historical reports are formatted in parentheses.
+# They occur only in trailing columns, which are checked for row shape but not stored.
+_TRAILING_NUM = rf"(?:\({_NUM}\)|-?{_NUM})"
 ROW_RX = re.compile(
     rf"^(?P<no>\d+)\s+(?:(?P<high>{_NUM})\s+(?P<low>{_NUM})\s+)?(?P<ticker>[A-Z][A-Z0-9]{{1,9}})\s+"
-    rf"(?P<a>{_NUM})\s+(?P<b>{_NUM})\s+(?P<prev_close>{_NUM})\s+(?P<close>{_NUM})\s+(?P<volume>\d[\d,]*)(?P<rest>(?:\s+{_NUM}){{5,}})$"
+    rf"(?P<a>{_NUM})\s+(?P<b>{_NUM})\s+(?P<prev_close>{_NUM})\s+(?P<close>{_NUM})\s+(?P<volume>\d[\d,]*)(?P<rest>(?:\s+{_TRAILING_NUM}){{5,}})$"
 )
 WEIGHTED_RX = re.compile(r"^Weighted Average:\s+(?P<volume>\d[\d,]*)\s+")
 AS_ON_RX = re.compile(r"As On Date:\s*(\d{1,2}/\d{1,2}/\d{4})")
