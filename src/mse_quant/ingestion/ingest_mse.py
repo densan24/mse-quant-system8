@@ -21,6 +21,7 @@ from pathlib import Path
 import httpx
 
 from mse_quant.data.database import connect, migrate
+from mse_quant.data.merge import upsert_index, upsert_quotes
 from mse_quant.ingestion import mse_pdf_parser as P
 from mse_quant.ingestion.mse_scraper import UA, robots_allows
 
@@ -66,14 +67,9 @@ def _audit(con, **a) -> None:
 
 def write_report(con, parsed: dict) -> dict:
     """Idempotent upsert of quotes and index rows. Returns counters."""
-    for q in parsed["quotes"]:
-        con.execute(
-            "INSERT OR REPLACE INTO raw_daily_quotes(trade_date,ticker,open,high,low,close,volume) VALUES (?,?,?,?,?,?,?)",
-            [q["trade_date"], q["ticker"], q["open"], q["high"], q["low"], q["close"], q["volume"]],
-        )
+    upsert_quotes(con, parsed["quotes"])
     for r in parsed["index"]:
-        sql = "INSERT OR REPLACE" if r["is_report_date"] else "INSERT OR IGNORE"  # prior-day values never overwrite that day's own report
-        con.execute(f"{sql} INTO masi_index(index_date,masi,dsi,fsi) VALUES (?,?,?,?)", [r["index_date"], r["masi"], r["dsi"], r["fsi"]])
+        upsert_index(con, r["index_date"], r["masi"], r["dsi"], r["fsi"], r["is_report_date"])
     return {"quotes": len(parsed["quotes"]), "index": len(parsed["index"])}
 
 

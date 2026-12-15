@@ -9,7 +9,7 @@ def coverage_report(con) -> dict:
     out: dict = {"quotes": None, "by_counter": {}, "missing_ranges": [], "masi": None, "macro": None, "corporate_actions": None}
     if not q.empty:
         d = pd.to_datetime(q.trade_date)
-        out["quotes"] = {"earliest": str(d.min().date()), "latest": str(d.max().date()), "n_dates": int(d.nunique())}
+        out["quotes"] = {"earliest": str(d.min().date()), "latest": str(d.max().date()), "n_dates": int(d.nunique()), "rows": len(q)}
         q["trade_date"] = d
         for t, g in q.groupby("ticker"):
             out["by_counter"][t] = {"first": str(g.trade_date.min().date()), "last": str(g.trade_date.max().date()), "n": len(g)}

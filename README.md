@@ -25,3 +25,6 @@ cp .env.example .env
 ingest -> validate -> DuckDB -> features (`features/pipeline.py`) -> walk-forward eval (`models/validation.py`) -> train/predict (`pipeline.py`) -> optimize (`portfolio/optimizer.py`) -> blotter -> paper trading (`monitoring/paper_trading.py`).
 ## Troubleshooting
 - "source not verified": expected until configured. - "transaction cost rates not configured": fill the YAML. - `OptimizationError`: constraints infeasible; nothing is substituted.
+
+## Data sources
+Quotes come from the official MSE mainboard HTML (`mse_quant.ingestion.mse_mainboard`) and the daily PDF report (`ingest_mse`, high/low and MASI/DSI/FSI). Both merge NULL-safely into DuckDB. See RUNBOOK.md for commands, robots handling and the operator-only snapshot backfill. The dashboard shows only stored rows; the 252-session model gate is unchanged.

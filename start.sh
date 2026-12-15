@@ -1,7 +1,8 @@
 #!/bin/sh
 # Ingest the newest official MSE report into the persistent DuckDB, then verify the committed rows.
 export PYTHONPATH=src
-timeout 180 python -m mse_quant.ingestion.ingest_mse --once || echo "ingestion did not complete (see message above); dashboard starting anyway"
+timeout 120 python -m mse_quant.ingestion.mse_mainboard --once || echo "mainboard retrieval did not complete (see message above)"
+timeout 180 python -m mse_quant.ingestion.ingest_mse --once || echo "PDF ingestion did not complete (see message above); dashboard starting anyway"
 python - <<'PY'
 import json, os
 import duckdb

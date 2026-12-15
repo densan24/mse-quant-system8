@@ -7,6 +7,7 @@ import streamlit as st
 from mse_quant import pipeline
 from mse_quant.data.backfill import coverage_report
 from mse_quant.data.database import connect, migrate
+from mse_quant.data.status import MIN_MODEL_SESSIONS, STATE_LABELS, classify, quote_summary, retrieval_status
 from mse_quant.data.validation import validate_quotes
 from mse_quant.ingestion.source_registry import load_sources
 from mse_quant.monitoring import health_checks as H
@@ -22,8 +23,8 @@ st.set_page_config(page_title="MSE Quant | Research Terminal", page_icon="M", la
 # tabular metrics, editorial hierarchy. CSS only changes presentation, never data semantics.
 st.markdown("""
 <style>
-:root { --mq-ink:#101b2b; --mq-muted:#65748a; --mq-line:#dce3eb; --mq-paper:#f5f7fa;
-        --mq-panel:#ffffff; --mq-accent:#087f8c; --mq-accent-soft:#e4f3f4; }
+:root { --mq-ink:#131711; --mq-muted:#5c614e; --mq-line:#e2dfd1; --mq-paper:#f4f2ea;
+        --mq-panel:#fdfcf7; --mq-accent:#0d3524; --mq-accent-soft:#ebe8db; }
 [data-testid="stAppViewContainer"] { background:var(--mq-paper); color:var(--mq-ink); }
 [data-testid="stHeader"] { background:transparent; }
 [data-testid="stSidebar"] { background:#111d2e; border-right:1px solid #24344a; }
@@ -64,10 +65,21 @@ hr { border-color:var(--mq-line); }
 .mq-brand-sub { font-size:.68rem; color:var(--mq-muted); text-transform:uppercase; letter-spacing:.14em; margin:0; }
 div[data-testid="stRadio"] > div[role="radiogroup"] { gap:.35rem; flex-wrap:wrap; }
 div[data-testid="stRadio"] > div[role="radiogroup"] label { border:1px solid var(--mq-line); border-radius:8px; padding:.48rem .82rem; background:#fff; }
-div[data-testid="stRadio"] > div[role="radiogroup"] label:has(input:checked) { background:#10243a; border-color:#10243a; color:#fff; }
+div[data-testid="stRadio"] > div[role="radiogroup"] label:has(input:checked) { background:#0d3524; border-color:#0d3524; color:#fff; }
 div[data-testid="stRadio"] > div[role="radiogroup"] label:has(input:checked) * { color:#fff !important; }
 div[data-testid="stRadio"] > label { display:none; }
 [data-testid="stSidebar"] { display:none; }
+.mq-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:12px; margin:.2rem 0 1rem; }
+.mq-card { background:var(--mq-panel); border:1px solid var(--mq-line); border-radius:12px; padding:14px 16px; }
+.mq-card-label { font-size:.7rem; font-weight:700; text-transform:uppercase; letter-spacing:.08em; color:var(--mq-muted); }
+.mq-card-value { font-size:1.55rem; font-weight:740; letter-spacing:-.03em; color:var(--mq-ink); font-variant-numeric:tabular-nums; margin-top:3px; }
+.mq-card-note { font-size:.76rem; color:var(--mq-muted); margin-top:2px; }
+.mq-flag { display:inline-block; border-radius:999px; padding:4px 11px; font-size:.76rem; font-weight:700; margin:0 6px 6px 0; }
+.mq-flag-ok { background:#e2f5ea; color:#13683a; } .mq-flag-empty { background:#e9edf2; color:#58677a; }
+.mq-flag-blocked { background:#fde8e8; color:#9b1c1c; } .mq-flag-stale { background:#fff1d6; color:#8a5a00; }
+.mq-flag-model_insufficient { background:#e4ecfb; color:#24498f; }
+@media (max-width:640px) { .block-container { padding-left:.8rem; padding-right:.8rem; } .mq-title { font-size:1.5rem; }
+  .mq-card-value { font-size:1.25rem; } h1 { font-size:1.6rem !important; } }
 </style>
 """, unsafe_allow_html=True)
 
@@ -75,9 +87,8 @@ con = connect(os.getenv("MSE_DB_PATH", "data/database/mse.duckdb"))
 migrate(con)
 
 
-@st.cache_data(ttl=60)
 def quotes():
-    return con.execute("SELECT * FROM raw_daily_quotes ORDER BY trade_date").df()
+    return con.execute("SELECT * FROM raw_daily_quotes ORDER BY trade_date, ticker").df()
 
 
 def nodata(what):
@@ -86,6 +97,27 @@ def nodata(what):
 
 def page_header(eyebrow, title, subtitle):
     st.markdown(f'<div class="mq-eyebrow">{eyebrow}</div><div class="mq-title">{title}</div><div class="mq-subtitle">{subtitle}</div>', unsafe_allow_html=True)
+
+
+def cards(items):
+    html = "".join(f'<div class="mq-card"><div class="mq-card-label">{k}</div><div class="mq-card-value">{v}</div>'
+                   f'<div class="mq-card-note">{n}</div></div>' for k, v, n in items)
+    st.markdown(f'<div class="mq-grid">{html}</div>', unsafe_allow_html=True)
+
+
+def state_flags(flags):
+    st.markdown("".join(f'<span class="mq-flag mq-flag-{f}">{STATE_LABELS[f]}</span>' for f in flags), unsafe_allow_html=True)
+
+
+def retrieval_cards(retrieval):
+    names = {"mse_mainboard": "Mainboard (HTML)", "mse_mainboard_snapshot": "Mainboard backfill", "mse_daily": "Daily report (PDF)"}
+    if not retrieval:
+        st.caption("No retrieval has been recorded yet. Run ingestion (RUNBOOK.md).")
+        return
+    cards([(names.get(k, k), v["status"].upper(), f'{v["fetched_at"][:19]} UTC, {v["rows"] or 0} rows') for k, v in retrieval.items()])
+    for k, v in retrieval.items():
+        if v["status"] != "ok":
+            st.warning(f'{names.get(k, k)}: {v["message"]}')
 
 
 def panel_title(title, note=None):
@@ -113,55 +145,89 @@ if page == "Overview":
     page_header("Market intelligence / Overview", "Research overview", "A single view of market coverage, model readiness, and paper-trading progress.")
     model = H.model_health(con)
     paper = PT.status(con, "default")
-    coverage = cov.get("quotes") or {}
-    quote_count = coverage.get("rows", coverage.get("count", 0)) if isinstance(coverage, dict) else 0
-    latest_date = coverage.get("latest_date", coverage.get("max_date", "—")) if isinstance(coverage, dict) else "—"
-    m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Quote records", f"{quote_count:,}" if isinstance(quote_count, (int, float)) else str(quote_count))
-    m2.metric("Latest market date", str(latest_date)[:10] if latest_date else "—")
-    m3.metric("Model readiness", "Ready" if model.get("ok") else "Blocked")
-    m4.metric("Paper-trading window", f'{paper.get("days_recorded", 0)} / {paper.get("calendar_days", 0)} days')
-    st.markdown("")
+    summary = quote_summary(con)
+    retrieval = retrieval_status(con)
+    flags = classify(summary, retrieval)
+    state_flags(flags)
+    cards([
+        ("Quote records", f'{summary["rows"]:,}', f'{summary["counters"]} counters'),
+        ("Trading sessions", f'{summary["sessions"]}', f"model gate: {MIN_MODEL_SESSIONS} genuine sessions"),
+        ("Latest market date", summary["latest"] or "—", f'earliest {summary["earliest"] or "—"}'),
+        ("Model readiness", "Ready" if model.get("ok") else "Blocked", model.get("reason") or model.get("status") or ""),
+        ("Paper-trading window", f'{paper.get("days_recorded", 0)} / {paper.get("calendar_days", 0)} days', "recorded / calendar"),
+    ])
     left, right = st.columns([1.45, 1], gap="large")
     with left:
-        panel_title("Market coverage", "Validated records currently present in the local database.")
-        if cov.get("quotes"):
-            st.json(cov["quotes"], expanded=True)
-        else:
+        panel_title("Latest session", "Rows exactly as stored from the official MSE board.")
+        if q.empty:
             st.markdown('<div class="mq-panel"><div class="mq-empty-title">No market history loaded</div><div class="mq-empty-copy">The research views become available after genuine MSE daily reports are retrieved, parsed, and validated. No sample prices are used.</div></div>', unsafe_allow_html=True)
-        if not q.empty:
+        else:
+            last = q[q.trade_date == q.trade_date.max()].sort_values("ticker")
+            st.dataframe(last, use_container_width=True, hide_index=True)
             issues = validate_quotes(q)
             st.metric("Data quality findings", len(issues))
             if issues:
                 st.dataframe(pd.DataFrame(issues), use_container_width=True)
     with right:
+        panel_title("Source status")
+        retrieval_cards(retrieval)
         panel_title("Model status")
-        st.json(model, expanded=True)
+        st.json(model, expanded=False)
         panel_title("Paper trading")
-        st.json(paper, expanded=True)
-    st.markdown("")
+        st.json(paper, expanded=False)
     st.caption("Market-data provenance and validation take precedence over displaying placeholder analytics.")
 
 elif page == "Market Data":
     page_header("Data / Market", "Market data", "Price, volume, index, and macroeconomic history from ingested source records.")
+    summary = quote_summary(con)
+    retrieval = retrieval_status(con)
+    state_flags(classify(summary, retrieval))
     if q.empty:
         nodata("daily quotes")
     else:
+        cards([("Rows", f'{summary["rows"]:,}', "stored quote rows"), ("Counters", str(summary["counters"]), "distinct tickers"),
+               ("Sessions", str(summary["sessions"]), f'{summary["earliest"]} to {summary["latest"]}')])
+        last_date = q.trade_date.max()
+        last = q[q.trade_date == last_date].sort_values("ticker").reset_index(drop=True)
+        panel_title(f"Session {str(last_date)[:10]}", "Every counter reported for the latest session. Blank means the source did not report it.")
+        st.dataframe(last, use_container_width=True, hide_index=True, column_config={
+            "trade_date": st.column_config.DateColumn("Date"), "turnover_mwk": st.column_config.NumberColumn("Turnover (MK)", format="%.2f"),
+            "volume": st.column_config.NumberColumn("Volume", format="%d")})
+        c1, c2 = st.columns(2, gap="large")
+        with c1:
+            panel_title("Turnover by counter (MK)")
+            if last.turnover_mwk.notna().any():
+                st.bar_chart(last.set_index("ticker")["turnover_mwk"], color="#0a6b3c")
+            else:
+                st.caption("No turnover reported for this session.")
+        with c2:
+            panel_title("Volume by counter")
+            st.bar_chart(last.set_index("ticker")["volume"], color="#0d3524")
+        with st.expander("Trading dates in database"):
+            st.dataframe(q.groupby("trade_date").agg(counters=("ticker", "nunique"), volume=("volume", "sum")).reset_index().sort_values("trade_date", ascending=False),
+                         use_container_width=True, hide_index=True)
         tickers = sorted(q.ticker.unique())
-        selected = st.multiselect("Counters", tickers, default=tickers[:min(3, len(tickers))])
-        if selected:
-            price_tab, volume_tab = st.tabs(["Closing prices", "Trading volume"])
-            with price_tab:
-                st.line_chart(q[q.ticker.isin(selected)].pivot(index="trade_date", columns="ticker", values="close"), use_container_width=True)
-            with volume_tab:
-                st.bar_chart(q[q.ticker.isin(selected)].pivot(index="trade_date", columns="ticker", values="volume"), use_container_width=True)
+        if summary["sessions"] < 2:
+            st.info("Price and volume history charts need at least two sessions. Only one is stored; nothing is interpolated.")
+        else:
+            selected = st.multiselect("Counters", tickers, default=tickers[:min(3, len(tickers))])
+            if selected:
+                price_tab, volume_tab = st.tabs(["Closing prices", "Trading volume"])
+                with price_tab:
+                    st.line_chart(q[q.ticker.isin(selected)].pivot(index="trade_date", columns="ticker", values="close"), use_container_width=True)
+                with volume_tab:
+                    st.bar_chart(q[q.ticker.isin(selected)].pivot(index="trade_date", columns="ticker", values="volume"), use_container_width=True)
+    panel_title("Last retrieval")
+    retrieval_cards(retrieval)
     st.markdown("---")
     a, b = st.columns(2, gap="large")
     with a:
         panel_title("MASI index")
         masi = con.execute("SELECT * FROM masi_index ORDER BY index_date").df()
         if not masi.empty:
-            st.line_chart(masi.set_index("index_date")["masi"], use_container_width=True)
+            if len(masi) > 1:
+                st.line_chart(masi.set_index("index_date")["masi"], use_container_width=True)
+            st.dataframe(masi.sort_values("index_date", ascending=False), use_container_width=True, hide_index=True)
         else:
             nodata("MASI history")
     with b:
