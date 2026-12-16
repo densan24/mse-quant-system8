@@ -261,6 +261,16 @@ def portfolio() -> dict:
 
 
 
+class PortfolioCostInput(BaseModel):
+    brokerage_rate: float = Field(ge=0, le=1)
+    mse_levy_rate: float = Field(ge=0, le=1)
+    stamp_duty_rate: float = Field(ge=0, le=1)
+    other_rate: float = Field(ge=0, le=1)
+    source: str = Field(min_length=8, max_length=500)
+    effective_date: date
+    user_confirmed: bool = False
+
+
 class PortfolioRequest(BaseModel):
     profile: str = "moderate"
     capital_mwk: float = Field(default=5_000_000, ge=500_000, le=500_000_000)
@@ -268,6 +278,7 @@ class PortfolioRequest(BaseModel):
     adv_fraction: float = Field(default=0.20, ge=0.05, le=0.50)
     alpha_scale: float = Field(default=0.02, ge=0.001, le=0.20)
     holdings: dict[str, int] = Field(default_factory=dict)
+    cost_schedule: PortfolioCostInput | None = None
 
 
 @app.get("/api/rankings")
@@ -333,10 +344,23 @@ def construct_portfolio(request: PortfolioRequest) -> dict:
         if predictions.empty:
             raise HTTPException(status_code=409, detail="No validated model predictions are stored")
         try:
+            if request.cost_schedule is not None:
+                if not request.cost_schedule.user_confirmed:
+                    raise HTTPException(status_code=422, detail="Confirm that the supplied rates were checked against the cited fee schedule")
+                from mse_quant.portfolio.transaction_costs import CostSchedule
+                fee = request.cost_schedule
+                costs = CostSchedule(
+                    fee.brokerage_rate, fee.mse_levy_rate, fee.stamp_duty_rate, fee.other_rate,
+                    source=f"{fee.source} (effective {fee.effective_date}; user supplied)", verified=False,
+                )
+                user_cost_warning = "Transaction costs were user-supplied for this run and are not independently verified."
+            else:
+                costs = load_schedule()
+                user_cost_warning = None
             result, blotter, covariance = pipeline.construct(
                 con, panels, predictions.set_index("ticker").predicted_excess_return, profiles[request.profile],
                 request.capital_mwk, {k.upper(): v for k, v in request.holdings.items()},
-                request.cash_mwk, load_schedule(), request.alpha_scale, request.adv_fraction,
+                request.cash_mwk, costs, request.alpha_scale, request.adv_fraction,
             )
         except (OptimizationError, CostConfigError, RuntimeError, ValueError) as exc:
             raise HTTPException(status_code=409, detail=f"{type(exc).__name__}: {exc}") from exc
@@ -351,7 +375,9 @@ def construct_portfolio(request: PortfolioRequest) -> dict:
             "residual_cash_mwk": float(blotter.residual_cash),
             "tbill_target_mwk": float(blotter.tbill_target_mwk),
             "estimated_costs_mwk": float(blotter.total_costs),
-            "warnings": list(result.warnings) + list(blotter.warnings),
+            "warnings": list(result.warnings) + list(blotter.warnings) + ([user_cost_warning] if user_cost_warning else []),
+            "transaction_costs": {"source": costs.source, "verified": costs.verified,
+                                  "one_way_rate": costs.one_way_rate},
             "excluded_from_covariance": list(covariance.excluded),
             "covariance_notes": list(covariance.notes),
         }

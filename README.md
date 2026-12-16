@@ -73,3 +73,12 @@ Only source-reported trading dates are stored. Weekends, holidays and non-tradin
     ruff check src tests *.py
     bandit -q -r src -ll
     cd frontend && npm install && npm run typecheck && npm run build
+
+
+## Portfolio construction and transaction costs
+
+Portfolio construction requires (1) at least 252 genuine trading sessions, (2) stored model predictions, (3) sufficient genuine market panels and (4) a complete transaction-cost schedule. The repository intentionally leaves `config/transaction_costs.yaml` rates null: brokerage is broker-specific and exchange / statutory charges must be taken from current published schedules. Never infer or hard-code missing rates.
+
+When no schedule is configured, the Portfolio construction screen accepts rates entered by the operator as percentages, plus the source/document reference and effective date. The operator must confirm that the rates were checked against that schedule. Those assumptions apply to that construction run only, are recorded with the rebalance output, and are explicitly marked **user supplied / not independently verified**. They are not silently saved as system-wide verified defaults. To establish a system-wide verified schedule, update `config/transaction_costs.yaml` from the current broker schedule and official MSE / regulator notices, record the source and effective date, and set `verified: true` only after documentary review.
+
+A successful construction is a research allocation and draft order blotter only; it does not place trades or guarantee execution. Review liquidity, stale prices, market suspensions, concentration, fees and the returned warnings before acting.
