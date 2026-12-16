@@ -27,7 +27,7 @@ from mse_quant.ingestion.ingest_mse import LISTING_URL, ROW_RX, _get, ingest_pdf
 from mse_quant.ingestion import mse_pdf_parser as P
 from mse_quant.ingestion.mse_scraper import UA
 
-PARSER_VERSION = "mse-pdf-3"
+PARSER_VERSION = "mse-pdf-4"
 
 
 def enumerate_daily_reports(html: str, year: int, latest: int | None = None) -> list[dict]:
