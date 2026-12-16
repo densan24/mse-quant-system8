@@ -278,7 +278,7 @@ def rankings() -> dict:
             return {"items": [], "model_ready": False, "sessions": sessions_count,
                     "minimum_sessions": MIN_MODEL_SESSIONS}
         frame = con.execute(
-            "SELECT run_date, ticker, predicted_excess_return, adv_mwk, risk_rank "
+            "SELECT run_date, ticker, predicted_excess_return, liquidity_score AS adv_mwk, risk_rank "
             "FROM model_predictions WHERE run_date=(SELECT max(run_date) FROM model_predictions) "
             "ORDER BY risk_rank"
         ).df()
