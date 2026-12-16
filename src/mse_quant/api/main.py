@@ -43,27 +43,60 @@ def reader() -> Iterator[duckdb.DuckDBPyConnection]:
 
 
 def _launch_2026_backfill() -> None:
-    """Opt-in one-shot historical import, enabled only by a Railway environment variable."""
+    """Run opt-in historical imports once, in sequence, using the persistent volume."""
     global _backfill_thread
-    if os.getenv("MSE_BACKFILL_2026_ON_START") != "1":
-        return
-    marker = DB_PATH.parent / "mse-2026-backfill-complete.json"
-    if marker.exists():
+    jobs: list[tuple[int, int | None]] = []
+    if os.getenv("MSE_BACKFILL_2026_ON_START") == "1":
+        jobs.append((2026, None))
+
+    logger = __import__("logging").getLogger("mse_quant.backfill")
+    raw_2025_latest = os.getenv("MSE_BACKFILL_2025_LATEST", "0")
+    try:
+        latest_2025 = int(raw_2025_latest)
+    except ValueError:
+        logger.error("Ignoring invalid MSE_BACKFILL_2025_LATEST=%r", raw_2025_latest)
+        latest_2025 = 0
+    if latest_2025 < 0 or latest_2025 > 252:
+        logger.error("Ignoring out-of-range MSE_BACKFILL_2025_LATEST=%s", latest_2025)
+        latest_2025 = 0
+    if latest_2025:
+        jobs.append((2025, latest_2025))
+
+    if not jobs:
         return
 
     def worker() -> None:
-        try:
-            from mse_quant.ingestion.sessions import run
-            result = run(2026, str(DB_PATH), apply=True)
-            if result.get("complete"):
-                marker.write_text(json.dumps({"complete": True, "completed_at": result.get("updated_at"),
-                                              "candidate_sessions": result.get("candidate_sessions"),
-                                              "written_sessions": result.get("written_count")}))
-        except Exception:
-            import logging
-            logging.getLogger("mse_quant.backfill").exception("2026 MSE historical backfill failed")
+        from mse_quant.ingestion.sessions import run
 
-    _backfill_thread = threading.Thread(target=worker, name="mse-2026-backfill", daemon=True)
+        for year, latest in jobs:
+            marker = DB_PATH.parent / f"mse-{year}-backfill-complete.json"
+            if marker.exists():
+                try:
+                    saved = json.loads(marker.read_text())
+                    if saved.get("complete") and saved.get("requested_latest") == latest:
+                        logger.info("Skipping completed %s MSE backfill", year)
+                        continue
+                except (OSError, ValueError, AttributeError):
+                    logger.warning("Could not read %s backfill marker; rerunning validated import", year)
+
+            try:
+                result = run(year, str(DB_PATH), apply=True, latest=latest)
+                if result.get("complete"):
+                    marker.write_text(json.dumps({
+                        "complete": True,
+                        "completed_at": result.get("updated_at"),
+                        "year": year,
+                        "requested_latest": latest,
+                        "candidate_sessions": result.get("candidate_sessions"),
+                        "written_sessions": result.get("written_count"),
+                    }))
+                    logger.info("Completed %s MSE backfill: %s sessions", year, result.get("written_count"))
+                else:
+                    logger.warning("%s MSE backfill remains partial: %s", year, result)
+            except Exception:
+                logger.exception("%s MSE historical backfill failed", year)
+
+    _backfill_thread = threading.Thread(target=worker, name="mse-historical-backfill", daemon=True)
     _backfill_thread.start()
 
 
