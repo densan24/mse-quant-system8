@@ -1,0 +1,17 @@
+name: Verify production 252-session recovery
+on:
+  push:
+    branches:
+      - master
+jobs:
+  verify-production:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install httpx
+      - name: Wait for Railway deployment and verify production session count
+        run: python scripts/verify_production_252.py
