@@ -27,12 +27,16 @@ from mse_quant.ingestion.ingest_mse import LISTING_URL, ROW_RX, _get, ingest_pdf
 from mse_quant.ingestion import mse_pdf_parser as P
 from mse_quant.ingestion.mse_scraper import UA
 
-PARSER_VERSION = "mse-pdf-2"
+PARSER_VERSION = "mse-pdf-3"
 
 
-def enumerate_daily_reports(html: str, year: int) -> list[dict]:
-    """Return actual daily report rows for year, sorted by date; no weekday inference."""
-    found: dict[date, dict] = {}
+def enumerate_daily_reports(html: str, year: int, latest: int | None = None) -> list[dict]:
+    """Return actual daily report rows for year, sorted by date; no weekday inference.
+
+    When selecting a recent window, duplicate dates outside that window are ignored;
+    conflicting reports inside the selected window still fail closed.
+    """
+    found: dict[date, list[dict]] = {}
     for match in ROW_RX.finditer(html):
         if match["type"].strip() != "Daily Reports":
             continue
@@ -45,10 +49,22 @@ def enumerate_daily_reports(html: str, year: int) -> list[dict]:
             continue
         url = urljoin(LISTING_URL, unescape(match["url"]).strip())
         item = {"title": title, "published": published, "url": url}
-        if published in found and found[published]["url"] != url:
-            raise ValueError(f"duplicate daily reports for {published}: {found[published]['url']} and {url}")
-        found[published] = item
-    return [found[d] for d in sorted(found)]
+        found.setdefault(published, []).append(item)
+
+    dates = sorted(found)
+    if latest is not None:
+        if latest < 1:
+            raise ValueError("latest must be at least 1")
+        dates = dates[-latest:]
+
+    selected = []
+    for published in dates:
+        unique = {item["url"]: item for item in found[published]}
+        if len(unique) > 1:
+            urls = sorted(unique)
+            raise ValueError(f"duplicate daily reports for {published}: {' and '.join(urls)}")
+        selected.append(next(iter(unique.values())))
+    return selected
 
 
 def _validate(pdf: bytes, expected: date) -> dict:
@@ -76,7 +92,7 @@ def _save_status(path: Path, report: dict) -> None:
     tmp.replace(path)
 
 
-def run(year: int, db_path: str, apply: bool, limit: int | None = None) -> dict:
+def run(year: int, db_path: str, apply: bool, limit: int | None = None, latest: int | None = None) -> dict:
     fetched_at = datetime.now(UTC).replace(tzinfo=None)
     db_dir = Path(db_path).parent
     db_dir.mkdir(parents=True, exist_ok=True)
@@ -96,9 +112,11 @@ def run(year: int, db_path: str, apply: bool, limit: int | None = None) -> dict:
         _save_status(status_path, report)
         with httpx.Client(headers={"User-Agent": UA}, follow_redirects=True) as client:
             listing = _get(client, LISTING_URL).text
-            sessions = enumerate_daily_reports(listing, year)
+            if limit is not None and latest is not None:
+                raise ValueError("use either --limit or --latest, not both")
+            sessions = enumerate_daily_reports(listing, year, latest=latest)
             report["candidate_sessions"] = len(sessions)
-            if limit:
+            if limit is not None:
                 sessions = sessions[:limit]
             _save_status(status_path, report)
             for item in sessions:
@@ -149,9 +167,10 @@ def main() -> int:
     parser.add_argument("--year", type=int, default=2026)
     parser.add_argument("--db", default=os.getenv("MSE_DB_PATH", "data/database/mse.duckdb"))
     parser.add_argument("--apply", action="store_true", help="write validated sessions; dry-run is default")
-    parser.add_argument("--limit", type=int, help="limit number of sessions (testing only)")
+    parser.add_argument("--limit", type=int, help="limit number of oldest sessions (testing only)")
+    parser.add_argument("--latest", type=int, help="select the latest N actual report dates")
     args = parser.parse_args()
-    result = run(args.year, args.db, args.apply, args.limit)
+    result = run(args.year, args.db, args.apply, args.limit, args.latest)
     print(json.dumps(result, indent=2, default=str))
     return 0 if result["failed_count"] == 0 else 1
 
