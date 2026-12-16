@@ -14,4 +14,6 @@ jobs:
           python-version: "3.12"
       - run: pip install httpx
       - name: Wait for Railway deployment and verify production session count
+        env:
+          DEPLOYMENT_COMMIT_TIME: ${{ github.event.head_commit.timestamp }}
         run: python scripts/verify_production_252.py
