@@ -1,7 +1,5 @@
 import json
 
-import pytest
-
 
 def test_startup_runs_configured_2026_and_recent_2025_backfills_sequentially(monkeypatch, tmp_path):
     import mse_quant.api.main as api
