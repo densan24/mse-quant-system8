@@ -19,7 +19,7 @@ def describe(html: str, label: str) -> dict:
             }
         except Exception as exc:
             years[str(year)] = {"error": f"{type(exc).__name__}: {exc}"}
-    links = sorted(set(urljoin(LISTING_URL, x) for x in re.findall(r'href=["\\']([^"\\']+)["\\']', html)
+    links = sorted(set(urljoin(LISTING_URL, x) for x in re.findall(r"""href=["']([^"']+)["']""", html)
                         if any(k in x.lower() for k in ("page=", "paged=", "offset=", "older", "next"))))
     return {"variant": label, "years": years, "pagination_links": links[:50]}
 
