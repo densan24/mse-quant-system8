@@ -18,6 +18,28 @@ def fetch(client: httpx.Client, path: str) -> dict:
     return response.json()
 
 
+def written_count(state: dict) -> int:
+    value = state.get("written_sessions")
+    if isinstance(value, list):
+        return len(value)
+    if isinstance(value, int):
+        return value
+    return int(state.get("written_count", 0))
+
+
+def compact(state: dict) -> dict:
+    return {
+        "status": state.get("status"),
+        "complete": state.get("complete"),
+        "candidate_sessions": state.get("candidate_sessions"),
+        "processed_sessions": state.get("processed_sessions"),
+        "validated_count": state.get("validated_count"),
+        "failed_count": state.get("failed_count"),
+        "written_count": written_count(state),
+        "updated_at": state.get("updated_at"),
+    }
+
+
 def main() -> int:
     deadline = time.monotonic() + TIMEOUT_SECONDS
     last = {}
@@ -27,28 +49,29 @@ def main() -> int:
                 y2026 = fetch(client, "/api/backfill-status?year=2026")
                 y2025 = fetch(client, "/api/backfill-status?year=2025")
                 summary = fetch(client, "/api/summary")
-                last = {"checked_at": datetime.now(UTC).isoformat(),
-                        "2026": y2026, "2025": y2025,
-                        "sessions": summary.get("sessions"),
-                        "model": summary.get("model")}
+                last = {
+                    "checked_at": datetime.now(UTC).isoformat(),
+                    "2026": compact(y2026),
+                    "2025": compact(y2025),
+                    "sessions": summary.get("sessions"),
+                    "model": summary.get("model"),
+                }
                 print(json.dumps(last, default=str), flush=True)
 
                 complete_2026 = bool(y2026.get("complete")) or y2026.get("status") == "complete"
                 complete_2025 = bool(y2025.get("complete")) or y2025.get("status") == "complete"
-                if complete_2026 and complete_2025:
-                    written_2026 = y2026.get("written_sessions", y2026.get("written_count", 0))
-                    written_2025 = y2025.get("written_sessions", y2025.get("written_count", 0))
-                    if (summary.get("sessions", 0) >= 252
-                            and summary.get("model", {}).get("ready") is True
-                            and written_2026 >= y2026.get("candidate_sessions", 10**9)
-                            and written_2025 >= y2025.get("candidate_sessions", 10**9)):
-                        print("SUCCESS: production has at least 252 distinct sessions and model gate is ready.")
-                        return 0
+                if (complete_2026 and complete_2025
+                        and summary.get("sessions", 0) >= 252
+                        and summary.get("model", {}).get("ready") is True
+                        and written_count(y2026) >= y2026.get("candidate_sessions", 10**9)
+                        and written_count(y2025) >= y2025.get("candidate_sessions", 10**9)):
+                    print("SUCCESS: production has at least 252 distinct sessions and model gate is ready.")
+                    return 0
 
                 for year, state in ((2026, y2026), (2025, y2025)):
                     if (state.get("status") in {"partial", "failed"}
                             and state.get("processed_sessions") == state.get("candidate_sessions")):
-                        print(f"ERROR: {year} backfill ended incomplete: {json.dumps(state, default=str)}")
+                        print(f"ERROR: {year} backfill ended incomplete: {json.dumps(compact(state))}")
                         return 1
             except (httpx.HTTPError, ValueError) as exc:
                 print(f"Waiting for Railway deployment/API: {type(exc).__name__}: {exc}", flush=True)
