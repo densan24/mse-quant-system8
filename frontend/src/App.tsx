@@ -116,17 +116,21 @@ function Rankings() {
 function PortfolioConstruction() {
  const cfg=useLoad<any>("/api/portfolio/config");
  const [profile,setProfile]=useState("moderate"),[capital,setCapital]=useState("5000000"),[cash,setCash]=useState("5000000"),[adv,setAdv]=useState("0.20"),[alpha,setAlpha]=useState("0.02"),[holdings,setHoldings]=useState("{}");
+ const [brokerage,setBrokerage]=useState(""),[mseLevy,setMseLevy]=useState(""),[stampDuty,setStampDuty]=useState(""),[otherFees,setOtherFees]=useState("0"),[feeSource,setFeeSource]=useState(""),[feeDate,setFeeDate]=useState(""),[feeConfirmed,setFeeConfirmed]=useState(false);
  const [result,setResult]=useState<any>(null),[error,setError]=useState(""),[busy,setBusy]=useState(false);
+ const customCostsReady=[brokerage,mseLevy,stampDuty,otherFees].every(v=>v.trim()!=="" && Number.isFinite(Number(v)) && Number(v)>=0) && feeSource.trim().length>=8 && !!feeDate && feeConfirmed;
+ const useSavedCosts=!!cfg.data?.costs?.available;
  async function construct() {
   setBusy(true);setError("");setResult(null);
   try {
    const parsed=JSON.parse(holdings || "{}");
-   const response=await fetch("/api/portfolio/construct",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({profile,capital_mwk:Number(capital),cash_mwk:Number(cash),adv_fraction:Number(adv),alpha_scale:Number(alpha),holdings:parsed})});
+   const cost_schedule=useSavedCosts?undefined:{brokerage_rate:Number(brokerage)/100,mse_levy_rate:Number(mseLevy)/100,stamp_duty_rate:Number(stampDuty)/100,other_rate:Number(otherFees)/100,source:feeSource.trim(),effective_date:feeDate,user_confirmed:feeConfirmed};
+   const response=await fetch("/api/portfolio/construct",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({profile,capital_mwk:Number(capital),cash_mwk:Number(cash),adv_fraction:Number(adv),alpha_scale:Number(alpha),holdings:parsed,cost_schedule})});
    const body=await response.json(); if(!response.ok) throw new Error(body.detail || "Portfolio construction failed"); setResult(body);
   } catch(e) { setError(e instanceof Error ? e.message : "Invalid input"); } finally { setBusy(false); }
  }
- return <><Header title="Portfolio construction" sub="Risk-aware allocation using stored predictions, genuine market panels and verified transaction-cost assumptions."/>
- <section className="panel"><div className="panel-head"><div><h2>Construction parameters</h2><p>Portfolio generation is disabled until genuine model predictions and cost schedules are available.</p></div></div>
+ return <><Header title="Portfolio construction" sub="Risk-aware allocation using stored predictions, genuine market panels and disclosed transaction-cost assumptions."/>
+ <section className="panel"><div className="panel-head"><div><h2>Construction parameters</h2><p>Uses stored predictions and genuine market panels. Supply your broker fee schedule when no saved schedule is configured.</p></div></div>
  {cfg.loading?<Loading/>:cfg.error?<Empty title="Portfolio configuration unavailable" copy={cfg.error}/>:<><div className="form-grid">
  <label>Risk profile<select value={profile} onChange={e=>setProfile(e.target.value)}>{Object.keys(cfg.data?.profiles||{}).map(k=><option key={k} value={k}>{k}</option>)}</select></label>
  <label>Investable capital (MWK)<input type="number" min="500000" max="500000000" step="100000" value={capital} onChange={e=>setCapital(e.target.value)}/></label>
@@ -135,8 +139,16 @@ function PortfolioConstruction() {
  <label>Alpha scale<input type="number" min="0.001" max="0.2" step="0.001" value={alpha} onChange={e=>setAlpha(e.target.value)}/></label>
  <label className="span-two">Existing holdings JSON (ticker: shares)<textarea value={holdings} onChange={e=>setHoldings(e.target.value)} rows={2}/></label>
  </div>
- {!cfg.data?.costs?.available?<div className="notice warning">{cfg.data?.costs?.reason || "Verified transaction-cost rates are not configured. No costs will be guessed."}</div>:<div className="notice">Verified transaction-cost schedule loaded from configuration.</div>}
- <button className="btn primary" onClick={construct} disabled={busy || !cfg.data?.costs?.available}>{busy?"Constructing…":"Construct portfolio"}</button>
+ {!useSavedCosts?<><div className="notice warning">No saved transaction-cost schedule is configured. Enter the rates exactly as published by your broker / MSE notices. Enter percentages (for example, 1.25 means 1.25%). These values will be treated as user-supplied and will not be labelled independently verified.</div><div className="form-grid cost-grid">
+ <label>Brokerage (%)<input type="number" min="0" max="100" step="0.001" value={brokerage} onChange={e=>setBrokerage(e.target.value)} placeholder="From broker schedule"/></label>
+ <label>MSE levy (%)<input type="number" min="0" max="100" step="0.001" value={mseLevy} onChange={e=>setMseLevy(e.target.value)} placeholder="From official notice"/></label>
+ <label>Stamp duty (%)<input type="number" min="0" max="100" step="0.001" value={stampDuty} onChange={e=>setStampDuty(e.target.value)} placeholder="From official notice"/></label>
+ <label>Other charges (%)<input type="number" min="0" max="100" step="0.001" value={otherFees} onChange={e=>setOtherFees(e.target.value)}/></label>
+ <label>Fee schedule source<input value={feeSource} onChange={e=>setFeeSource(e.target.value)} placeholder="Broker name + document / notice reference"/></label>
+ <label>Effective date<input type="date" value={feeDate} onChange={e=>setFeeDate(e.target.value)}/></label>
+ <label className="span-two"><span><input type="checkbox" checked={feeConfirmed} onChange={e=>setFeeConfirmed(e.target.checked)}/> I have checked these rates against the cited schedule and confirm they apply to my account / intended trades.</span></label>
+ </div></>:<div className="notice">Configured transaction-cost schedule loaded. Source: {cfg.data?.costs?.schedule?.source || "configuration"}.</div>}
+ <button className="btn primary" onClick={construct} disabled={busy || (!useSavedCosts && !customCostsReady)}>{busy?"Constructing…":"Construct portfolio"}</button>
  {error&&<div className="notice warning">{error}</div>}
  {result&&<div className="result-block"><div className="stats-grid compact"><Stat label="T-Bill target weight" value={`${(result.tbill_cash_weight*100).toFixed(1)}%`} note="Cash allocation" icon={Gauge}/><Stat label="Residual cash" value={money(result.residual_cash_mwk)} note="MWK" icon={Database}/><Stat label="Estimated costs" value={money(result.estimated_costs_mwk)} note="MWK" icon={Activity}/></div><h3>Target allocation</h3><GenericTable rows={result.allocation}/><h3>Order blotter</h3><GenericTable rows={result.orders}/>{result.warnings?.length>0&&<div className="notice warning">{result.warnings.join(" · ")}</div>}</div>}
  </>}
