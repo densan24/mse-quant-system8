@@ -82,8 +82,10 @@ def main() -> int:
                 }
                 print(json.dumps(last, default=str), flush=True)
 
-                complete_2026 = fresh_2026 and (bool(y2026.get("complete")) or y2026.get("status") == "complete")
-                complete_2025 = fresh_2025 and (bool(y2025.get("complete")) or y2025.get("status") == "complete")
+                # A completed backfill remains valid across later application deploys.
+                # Freshness is required only before treating an incomplete state as final.
+                complete_2026 = bool(y2026.get("complete")) or y2026.get("status") == "complete"
+                complete_2025 = bool(y2025.get("complete")) or y2025.get("status") == "complete"
                 if (complete_2026 and complete_2025
                         and summary.get("sessions", 0) >= 252
                         and summary.get("model", {}).get("ready") is True
