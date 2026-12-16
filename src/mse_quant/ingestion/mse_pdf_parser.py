@@ -89,7 +89,6 @@ def _parse_equity_row(line: str, trade_date: date) -> tuple[dict | None, str | N
             continue
         prefix = tokens[:-(trailing_count + 3)]
         prev_close, close, volume = tokens[-(trailing_count + 3):-trailing_count]
-        trailing = tokens[-trailing_count:]
         if len(prefix) > 2:
             continue
         if not all(_NUM_TOKEN_RX.fullmatch(token) for token in prefix):
