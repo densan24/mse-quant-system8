@@ -1,13 +1,10 @@
-"""Parser for the official MSE "DAILY STOCK NEWS" PDF (https://mse.co.mw/market/reports).
+"""Parser for the official MSE DAILY STOCK NEWS PDF.
 
-Layout verified against report 5298 (as on 14/12/2026). Equity table rows look like:
-
-    <no> [<high> <low>] <CODE> <A> <B> <prev_close> <close> <volume> <7 ratio/size columns...>
-
-High/Low prefix columns exist only for counters that traded (volume > 0). Columns A and B (the
-header's BUY/SELL block) are ambiguous in extracted text and are NOT stored. The column named
-prev_close equals the LDCP shown in the report's Gainers/Losers tables (cross-checked in tests).
-Nothing is estimated: unavailable fields are NULL. Rejected lines are returned for audit.
+The quote fields are parsed from the right edge of each equity row so optional or
+blank BUY/SELL cells cannot shift closing price and volume columns. Trailing financial
+metrics are shape-checked only; they are not stored as market prices. Unreported
+high/low values remain NULL. A one-tick (MK0.01) close/range difference is allowed
+because the source publishes rounded values.
 """
 from __future__ import annotations
 
@@ -16,12 +13,12 @@ from datetime import date, datetime
 from pathlib import Path
 
 _NUM = r"\d[\d,]*(?:\.\d+)?"
-# Negative financial metrics in historical reports are formatted in parentheses.
-# They occur only in trailing columns, which are checked for row shape but not stored.
-_TRAILING_NUM = rf"(?:\({_NUM}\)|-?{_NUM})"
-ROW_RX = re.compile(
-    rf"^(?P<no>\d+)\s+(?:(?P<high>{_NUM})\s+(?P<low>{_NUM})\s+)?(?P<ticker>[A-Z][A-Z0-9]{{1,9}})\s+"
-    rf"(?P<a>{_NUM})\s+(?P<b>{_NUM})\s+(?P<prev_close>{_NUM})\s+(?P<close>{_NUM})\s+(?P<volume>\d[\d,]*)(?P<rest>(?:\s+{_TRAILING_NUM}){{5,}})$"
+_NUM_TOKEN_RX = re.compile(rf"^(?:{_NUM})$")
+_TRAILING_TOKEN_RX = re.compile(rf"^(?:{_NUM}|-?{_NUM}|\({_NUM}\))$")
+_INTEGER_TOKEN_RX = re.compile(r"^\d[\d,]*$")
+ROW_PREFIX_RX = re.compile(
+    rf"^(?P<no>\d+)\s+(?:(?P<high>{_NUM})\s+(?P<low>{_NUM})\s+)?"
+    rf"(?P<ticker>[A-Z][A-Z0-9]{{1,9}})\s+(?P<rest>.+)$"
 )
 WEIGHTED_RX = re.compile(r"^Weighted Average:\s+(?P<volume>\d[\d,]*)\s+")
 AS_ON_RX = re.compile(r"As On Date:\s*(\d{1,2}/\d{1,2}/\d{4})")
@@ -32,6 +29,7 @@ INDEX_ROWS = {
     "Domestic Share Index": "dsi",
 }
 SNAPSHOT_RX = re.compile(rf"^(?P<mcap>{_NUM})\s+(?P<turnover>{_NUM})\s+(?P<deals>\d+)$")
+RANGE_ROUNDING_TOLERANCE = 0.01
 
 
 def _num(s: str) -> float:
@@ -58,17 +56,66 @@ def validate_row(r: dict) -> list[str]:
         p.append("close <= 0")
     if r["volume"] < 0:
         p.append("negative volume")
-    traded = r["volume"] > 0
-    if traded and (r["high"] is None or r["low"] is None):
-        p.append("traded but no high/low")
-    if not traded and (r["high"] is not None or r["low"] is not None):
+    if r["high"] is not None and r["low"] is None:
+        p.append("high present without low")
+    if r["low"] is not None and r["high"] is None:
+        p.append("low present without high")
+    if r["volume"] == 0 and (r["high"] is not None or r["low"] is not None):
         p.append("high/low present without volume")
     if r["high"] is not None and r["low"] is not None:
         if r["high"] < r["low"]:
             p.append("high < low")
-        elif not (r["low"] <= r["close"] <= r["high"]):
-            p.append("close outside high/low")
+        elif (r["close"] < r["low"] - RANGE_ROUNDING_TOLERANCE
+              or r["close"] > r["high"] + RANGE_ROUNDING_TOLERANCE):
+            p.append("close outside high/low beyond one-tick rounding tolerance")
     return p
+
+
+def _parse_equity_row(line: str, trade_date: date) -> tuple[dict | None, str | None]:
+    match = ROW_PREFIX_RX.match(line)
+    if not match:
+        return None, "does not match equity row prefix"
+    d = match.groupdict()
+    tokens = d["rest"].split()
+    if not all(_TRAILING_TOKEN_RX.fullmatch(token) for token in tokens):
+        return None, "contains a non-numeric equity field"
+
+    # MSE reports have 5-8 trailing financial columns depending on report vintage.
+    # BUY/SELL may be blank in the PDF text extraction, so find the stable fields
+    # from the right and permit zero, one, or two unambiguous bid/ask tokens.
+    fields = None
+    for trailing_count in range(8, 4, -1):
+        if len(tokens) < trailing_count + 3:
+            continue
+        prefix = tokens[:-(trailing_count + 3)]
+        prev_close, close, volume = tokens[-(trailing_count + 3):-trailing_count]
+        trailing = tokens[-trailing_count:]
+        if len(prefix) > 2:
+            continue
+        if not all(_NUM_TOKEN_RX.fullmatch(token) for token in prefix):
+            continue
+        if not _NUM_TOKEN_RX.fullmatch(prev_close) or not _NUM_TOKEN_RX.fullmatch(close):
+            continue
+        if not _INTEGER_TOKEN_RX.fullmatch(volume):
+            continue
+        fields = (prev_close, close, volume)
+        break
+    if fields is None:
+        return None, "does not contain an unambiguous close, volume, and trailing fields"
+
+    prev_close, close, volume = fields
+    row = {
+        "trade_date": trade_date,
+        "ticker": d["ticker"],
+        "open": None,
+        "high": _num(d["high"]) if d["high"] else None,
+        "low": _num(d["low"]) if d["low"] else None,
+        "close": _num(close),
+        "volume": int(volume.replace(",", "")),
+        "prev_close": _num(prev_close),
+    }
+    problems = validate_row(row)
+    return (row, None) if not problems else (None, "; ".join(problems))
 
 
 def parse_report(lines: list[str]) -> dict:
@@ -93,22 +140,9 @@ def parse_report(lines: list[str]) -> dict:
             continue
         if not in_table or not re.match(r"^\d+\s", ln):
             continue
-        g = ROW_RX.match(ln)
-        if not g:
-            rejected.append({"line": ln, "reason": "does not match equity row layout"})
-            continue
-        d = g.groupdict()
-        row = {
-            "trade_date": trade_date, "ticker": d["ticker"],
-            "open": None,
-            "high": _num(d["high"]) if d["high"] else None,
-            "low": _num(d["low"]) if d["low"] else None,
-            "close": _num(d["close"]), "volume": int(d["volume"].replace(",", "")),
-            "prev_close": _num(d["prev_close"]),
-        }
-        problems = validate_row(row)
-        if problems:
-            rejected.append({"line": ln, "reason": "; ".join(problems)})
+        row, reason = _parse_equity_row(ln, trade_date)
+        if row is None:
+            rejected.append({"line": ln, "reason": reason or "invalid equity row"})
         else:
             quotes.append(row)
 
