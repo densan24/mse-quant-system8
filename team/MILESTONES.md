@@ -1,6 +1,6 @@
 # MILESTONES
 
-Source of truth for the next work. Reconciled against `master` at commit `65f6b53c8f30bab1929eaba403caf59e93a188f0`, merged PRs #7 and #8, and the production verification workflow on 2026-12-16 13:00 CAT.
+Source of truth for the next work. Reconciled against `master` at commit `65f6b53c8f30bab1929eaba403caf59e93a188f0`, merged PRs #7 and #8, and the production verification workflow on 2026-12-16.
 
 Task states: [ ] open, [~] claimed (an open PR exists for the task), [x] done (merged or verified with evidence). HUMAN = requires owner action. Never infer completion from a candidate count or a PR description alone.
 
