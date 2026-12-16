@@ -1,8 +1,5 @@
 name: MSE historical PDF diagnostic
 on:
-  push:
-    branches:
-      - fix/historical-parenthesized-values
   workflow_dispatch:
 jobs:
   diagnose:
