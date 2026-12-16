@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 from datetime import UTC, datetime
 
@@ -27,20 +28,40 @@ def written_count(state: dict) -> int:
     return int(state.get("written_count", 0))
 
 
-def compact(state: dict) -> dict:
+def updated_time(state: dict) -> datetime | None:
+    raw = state.get("updated_at") or state.get("completed_at")
+    if not raw:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+        return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed
+    except ValueError:
+        return None
+
+
+def compact(state: dict, fresh: bool) -> dict:
     return {
         "status": state.get("status"),
         "complete": state.get("complete"),
+        "fresh_for_deployment": fresh,
         "candidate_sessions": state.get("candidate_sessions"),
         "processed_sessions": state.get("processed_sessions"),
         "validated_count": state.get("validated_count"),
         "failed_count": state.get("failed_count"),
         "written_count": written_count(state),
-        "updated_at": state.get("updated_at"),
+        "updated_at": state.get("updated_at") or state.get("completed_at"),
     }
 
 
 def main() -> int:
+    raw_commit_time = os.getenv("DEPLOYMENT_COMMIT_TIME")
+    if raw_commit_time:
+        commit_time = datetime.fromisoformat(raw_commit_time.replace("Z", "+00:00"))
+        if commit_time.tzinfo is None:
+            commit_time = commit_time.replace(tzinfo=UTC)
+    else:
+        commit_time = datetime.now(UTC)
+
     deadline = time.monotonic() + TIMEOUT_SECONDS
     last = {}
     with httpx.Client(timeout=20, follow_redirects=True) as client:
@@ -49,17 +70,20 @@ def main() -> int:
                 y2026 = fetch(client, "/api/backfill-status?year=2026")
                 y2025 = fetch(client, "/api/backfill-status?year=2025")
                 summary = fetch(client, "/api/summary")
+                fresh_2026 = bool(updated_time(y2026) and updated_time(y2026) >= commit_time)
+                fresh_2025 = bool(updated_time(y2025) and updated_time(y2025) >= commit_time)
                 last = {
                     "checked_at": datetime.now(UTC).isoformat(),
-                    "2026": compact(y2026),
-                    "2025": compact(y2025),
+                    "deployment_commit_time": commit_time.isoformat(),
+                    "2026": compact(y2026, fresh_2026),
+                    "2025": compact(y2025, fresh_2025),
                     "sessions": summary.get("sessions"),
                     "model": summary.get("model"),
                 }
                 print(json.dumps(last, default=str), flush=True)
 
-                complete_2026 = bool(y2026.get("complete")) or y2026.get("status") == "complete"
-                complete_2025 = bool(y2025.get("complete")) or y2025.get("status") == "complete"
+                complete_2026 = fresh_2026 and (bool(y2026.get("complete")) or y2026.get("status") == "complete")
+                complete_2025 = fresh_2025 and (bool(y2025.get("complete")) or y2025.get("status") == "complete")
                 if (complete_2026 and complete_2025
                         and summary.get("sessions", 0) >= 252
                         and summary.get("model", {}).get("ready") is True
@@ -68,10 +92,10 @@ def main() -> int:
                     print("SUCCESS: production has at least 252 distinct sessions and model gate is ready.")
                     return 0
 
-                for year, state in ((2026, y2026), (2025, y2025)):
-                    if (state.get("status") in {"partial", "failed"}
+                for year, state, fresh in ((2026, y2026, fresh_2026), (2025, y2025, fresh_2025)):
+                    if (fresh and state.get("status") in {"partial", "failed"}
                             and state.get("processed_sessions") == state.get("candidate_sessions")):
-                        print(f"ERROR: {year} backfill ended incomplete: {json.dumps(compact(state))}")
+                        print(f"ERROR: {year} backfill ended incomplete: {json.dumps(compact(state, fresh))}")
                         return 1
             except (httpx.HTTPError, ValueError) as exc:
                 print(f"Waiting for Railway deployment/API: {type(exc).__name__}: {exc}", flush=True)
