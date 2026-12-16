@@ -1,0 +1,19 @@
+name: Verify current Railway 252-session deployment
+on:
+  push:
+    branches:
+      - fix/production-verification-wait-for-deploy
+jobs:
+  verify-current-deployment:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install httpx
+      - name: Verify the 16 December Railway deployment
+        env:
+          DEPLOYMENT_COMMIT_TIME: "2026-12-16T11:41:13Z"
+        run: python scripts/verify_production_252.py
