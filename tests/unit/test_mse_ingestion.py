@@ -2,6 +2,10 @@
 from datetime import date
 from pathlib import Path
 
+import pytest
+
+from mse_quant.ingestion.sessions import enumerate_daily_reports
+
 from mse_quant.data.database import connect, migrate
 from mse_quant.ingestion import mse_pdf_parser as P
 from mse_quant.ingestion.ingest_mse import latest_daily_report, write_report
@@ -72,3 +76,24 @@ def test_listing_picks_newest_daily():
             '<tr> <td><span>Daily 14 December 2026</span></td> <td>Daily Reports</td> <td>14 December 2026</td> <td><a class="b" href="https://x/2"></a></td></tr>'
             '<tr> <td><span>Weekly</span></td> <td>Weekly Reports</td> <td>15 December 2026</td> <td><a class="b" href="https://x/3"></a></td></tr>')
     assert latest_daily_report(html)["url"] == "https://x/2"
+
+
+def test_latest_report_window_ignores_older_duplicate_dates():
+    html = (
+        '<tr><td><span>Daily 07 May 2025</span></td><td>Daily Reports</td><td>07 May 2025</td><td><a href="https://x/4696"></a></td></tr>'
+        '<tr><td><span>Daily 07 May 2025 revised</span></td><td>Daily Reports</td><td>07 May 2025</td><td><a href="https://x/4697"></a></td></tr>'
+        '<tr><td><span>Daily 29 December 2025</span></td><td>Daily Reports</td><td>29 December 2025</td><td><a href="https://x/1"></a></td></tr>'
+        '<tr><td><span>Daily 30 December 2025</span></td><td>Daily Reports</td><td>30 December 2025</td><td><a href="https://x/2"></a></td></tr>'
+    )
+    reports = enumerate_daily_reports(html, 2025, latest=2)
+    assert [item["published"] for item in reports] == [date(2025, 12, 29), date(2025, 12, 30)]
+
+
+def test_latest_report_window_rejects_conflicting_duplicates_inside_window():
+    html = (
+        '<tr><td><span>Daily 29 December 2025</span></td><td>Daily Reports</td><td>29 December 2025</td><td><a href="https://x/1"></a></td></tr>'
+        '<tr><td><span>Daily 30 December 2025</span></td><td>Daily Reports</td><td>30 December 2025</td><td><a href="https://x/2"></a></td></tr>'
+        '<tr><td><span>Daily 30 December 2025 revised</span></td><td>Daily Reports</td><td>30 December 2025</td><td><a href="https://x/3"></a></td></tr>'
+    )
+    with pytest.raises(ValueError, match="duplicate daily reports for 2025-12-30"):
+        enumerate_daily_reports(html, 2025, latest=2)
