@@ -10,13 +10,16 @@ from mse_quant.ingestion.ingest_mse import LISTING_URL, _get
 def describe(html: str, label: str) -> dict:
     years = {}
     for year in (2025, 2026):
-        items = enumerate_daily_reports(html, year)
-        years[str(year)] = {
-            "count": len(items),
-            "first": items[0]["published"].isoformat() if items else None,
-            "last": items[-1]["published"].isoformat() if items else None,
-        }
-    links = sorted(set(urljoin(LISTING_URL, x) for x in re.findall(r'href=["\']([^"\']+)["\']', html)
+        try:
+            items = enumerate_daily_reports(html, year, latest=14 if year == 2025 else None)
+            years[str(year)] = {
+                "count": len(items),
+                "first": items[0]["published"].isoformat() if items else None,
+                "last": items[-1]["published"].isoformat() if items else None,
+            }
+        except Exception as exc:
+            years[str(year)] = {"error": f"{type(exc).__name__}: {exc}"}
+    links = sorted(set(urljoin(LISTING_URL, x) for x in re.findall(r'href=["\\']([^"\\']+)["\\']', html)
                         if any(k in x.lower() for k in ("page=", "paged=", "offset=", "older", "next"))))
     return {"variant": label, "years": years, "pagination_links": links[:50]}
 
