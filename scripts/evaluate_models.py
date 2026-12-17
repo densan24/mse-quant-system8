@@ -34,8 +34,11 @@ def main() -> int:
     parser.add_argument("--min-sessions", type=int, default=252)
     parser.add_argument("--output", default=None, help="Optional JSON report path")
     args = parser.parse_args()
+    db_path = Path(args.db).expanduser()
+    if not db_path.is_file():
+        raise SystemExit(f"BLOCKED: database file does not exist: {db_path}")
 
-    con = connect(args.db)
+    con = connect(db_path)
     try:
         sessions, first_date, last_date = con.execute(
             "SELECT count(DISTINCT trade_date), min(trade_date), max(trade_date) FROM raw_daily_quotes"
@@ -58,7 +61,7 @@ def main() -> int:
         frame = build_features(panels)
         report = evaluate_walk_forward(frame, panels.masi)
         report["database"] = {
-            "path": str(args.db),
+            "path": str(db_path),
             "distinct_quote_sessions": int(sessions),
             "masi_index_observations": int(masi_sessions),
             "first_quote_date": str(first_date),
@@ -74,7 +77,7 @@ def main() -> int:
         output = Path(args.output)
     else:
         stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-        output = Path(args.db).expanduser().parent / "evaluations" / f"walk-forward-{stamp}.json"
+        output = db_path.parent / "evaluations" / f"walk-forward-{stamp}.json"
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(payload + "\n", encoding="utf-8")
     print(payload)
