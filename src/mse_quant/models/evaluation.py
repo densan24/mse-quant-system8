@@ -56,7 +56,7 @@ def evaluate_walk_forward(
     ))
     if not splits:
         raise ValueError(
-            f"not enough eligible history for one fold: {len(dates)} eligible sessions, "
+            f"not enough eligible history for one fold: {len(eligible_dates)} eligible sessions, "
             f"{train_window} initial window and {max(purge, horizon)}-session purge"
         )
 
