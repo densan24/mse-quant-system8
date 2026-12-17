@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 from datetime import UTC, datetime
 from pathlib import Path
@@ -15,6 +16,16 @@ from mse_quant.data.database import connect
 from mse_quant.features.pipeline import build_features
 from mse_quant.models.evaluation import evaluate_walk_forward
 from mse_quant.pipeline import load_panels
+
+
+def json_safe(value):
+    if isinstance(value, dict):
+        return {key: json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [json_safe(item) for item in value]
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    return value
 
 
 def main() -> int:
@@ -51,7 +62,7 @@ def main() -> int:
     finally:
         con.close()
 
-    payload = json.dumps(report, indent=2, default=str, allow_nan=False)
+    payload = json.dumps(json_safe(report), indent=2, default=str, allow_nan=False)
     if args.output:
         output = Path(args.output)
     else:
