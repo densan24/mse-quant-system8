@@ -53,6 +53,10 @@ def test_short_window_evaluation_is_purged_and_out_of_sample(synth):
         turnover=synth.turnover.loc[dates],
     )
     frame = build_features(panels)
+    # Missing eligible rows must not shrink the 20-session calendar purge.
+    skipped_dates = panels.close.index[125:130]
+    mask = frame.index.get_level_values("date").isin(skipped_dates)
+    frame.loc[mask, "mom120_avail"] = 0.0
     report = evaluate_walk_forward(frame, panels.masi)
     assert report["status"] == "diagnostic_complete"
     assert report["validation_type"] == "short_window_diagnostic_not_primary_validation"
@@ -60,8 +64,13 @@ def test_short_window_evaluation_is_purged_and_out_of_sample(synth):
     assert report["coverage"]["prediction_rows"]["ridge"] > 0
     assert report["coverage"]["prediction_rows"]["lightgbm"] > 0
     assert len(report["folds"]) >= 2
-    assert all(f["purge_gap_sessions"] >= 20 for f in report["folds"])
-    assert all(pd.Timestamp(f["train_end"]) < pd.Timestamp(f["test_start"]) for f in report["folds"])
+    assert all(f["purge_gap_sessions"] == 20 for f in report["folds"])
+    calendar_positions = {d: i for i, d in enumerate(panels.masi.index)}
+    assert all(
+        calendar_positions[pd.Timestamp(f["test_start"])] -
+        calendar_positions[pd.Timestamp(f["train_end"])] - 1 == 20
+        for f in report["folds"]
+    )
 
 
 def test_short_window_evaluation_refuses_missing_lookback(synth):
