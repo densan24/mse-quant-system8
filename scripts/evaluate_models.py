@@ -45,6 +45,12 @@ def main() -> int:
                 f"BLOCKED: database has {sessions} genuine quote sessions; "
                 f"{args.min_sessions} required before evaluation"
             )
+        masi_sessions = con.execute("SELECT count(DISTINCT index_date) FROM masi_index").fetchone()[0]
+        if masi_sessions < args.min_sessions:
+            raise SystemExit(
+                f"BLOCKED: database has {masi_sessions} MASI index observations; "
+                f"{args.min_sessions} required for benchmark-return evaluation"
+            )
         tickers = con.execute("SELECT count(DISTINCT ticker) FROM raw_daily_quotes").fetchone()[0]
         panels = load_panels(con)
         if panels is None:
@@ -54,6 +60,7 @@ def main() -> int:
         report["database"] = {
             "path": str(args.db),
             "distinct_quote_sessions": int(sessions),
+            "masi_index_observations": int(masi_sessions),
             "first_quote_date": str(first_date),
             "last_quote_date": str(last_date),
             "tickers": int(tickers),
