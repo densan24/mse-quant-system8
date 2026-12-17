@@ -49,8 +49,9 @@ def evaluate_walk_forward(
     if not dates:
         raise ValueError("no labelled rows have the full 120-session feature history")
 
+    split_start = train_window + max(purge, horizon)
     splits = list(train_test_splits(
-        dates, train_window=train_window, purge=purge, interval=interval, h=horizon
+        dates, train_window=split_start, purge=purge, interval=interval, h=horizon
     ))
     if not splits:
         raise ValueError(
@@ -61,11 +62,11 @@ def evaluate_walk_forward(
     features = feature_columns(eligible)
     ridge = walk_forward(
         eligible, features, make_ridge_fit(features),
-        train_window=train_window, purge=purge, interval=interval, h=horizon,
+        train_window=split_start, purge=purge, interval=interval, h=horizon,
     )
     lightgbm = walk_forward(
         eligible, features, make_lgbm_fit(features),
-        train_window=train_window, purge=purge, interval=interval, h=horizon,
+        train_window=split_start, purge=purge, interval=interval, h=horizon,
     )
     if ridge.empty or lightgbm.empty:
         raise ValueError("walk-forward evaluation produced no out-of-sample predictions")
@@ -98,7 +99,7 @@ def evaluate_walk_forward(
         "status": "diagnostic_complete",
         "validation_type": "short_window_diagnostic_not_primary_validation",
         "configuration": {
-            "train_window_sessions": train_window,
+            "initial_train_sessions": train_window,
             "purge_sessions": purge,
             "target_horizon_sessions": horizon,
             "test_interval_sessions": interval,
