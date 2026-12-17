@@ -45,13 +45,14 @@ def evaluate_walk_forward(
     eligible = frame.loc[
         frame["mom120_avail"].fillna(0).astype(float).gt(0)
     ].dropna(subset=["y_z", "y_raw"]).sort_index()
-    dates = sorted(eligible.index.get_level_values("date").unique())
-    if not dates:
+    eligible_dates = sorted(eligible.index.get_level_values("date").unique())
+    calendar_dates = sorted(pd.Index(masi.index).unique())
+    if not eligible_dates or not calendar_dates:
         raise ValueError("no labelled rows have the full 120-session feature history")
 
-    split_start = train_window + max(purge, horizon)
+    split_start = MIN_FEATURE_HISTORY + train_window + max(purge, horizon)
     splits = list(train_test_splits(
-        dates, train_window=split_start, purge=purge, interval=interval, h=horizon
+        calendar_dates, train_window=split_start, purge=purge, interval=interval, h=horizon
     ))
     if not splits:
         raise ValueError(
@@ -63,10 +64,12 @@ def evaluate_walk_forward(
     ridge = walk_forward(
         eligible, features, make_ridge_fit(features),
         train_window=split_start, purge=purge, interval=interval, h=horizon,
+        calendar_dates=calendar_dates,
     )
     lightgbm = walk_forward(
         eligible, features, make_lgbm_fit(features),
         train_window=split_start, purge=purge, interval=interval, h=horizon,
+        calendar_dates=calendar_dates,
     )
     if ridge.empty or lightgbm.empty:
         raise ValueError("walk-forward evaluation produced no out-of-sample predictions")
@@ -80,8 +83,8 @@ def evaluate_walk_forward(
 
     fold_details = []
     for train_dates, test_dates in splits:
-        train_end = dates.index(train_dates[-1])
-        test_start = dates.index(test_dates[0])
+        train_end = calendar_dates.index(train_dates[-1])
+        test_start = calendar_dates.index(test_dates[0])
         gap = test_start - train_end - 1
         if gap < max(purge, horizon):
             raise AssertionError("walk-forward split does not fully purge the target horizon")
@@ -90,8 +93,10 @@ def evaluate_walk_forward(
             "train_end": str(train_dates[-1]),
             "test_start": str(test_dates[0]),
             "test_end": str(test_dates[-1]),
-            "train_sessions": len(train_dates),
-            "test_sessions": len(test_dates),
+            "train_calendar_sessions": len(train_dates),
+            "train_eligible_sessions": sum(d in set(eligible_dates) for d in train_dates),
+            "test_calendar_sessions": len(test_dates),
+            "test_eligible_sessions": sum(d in set(eligible_dates) for d in test_dates),
             "purge_gap_sessions": gap,
         })
 
@@ -108,11 +113,11 @@ def evaluate_walk_forward(
             "lightgbm_random_state": 0,
         },
         "coverage": {
-            "eligible_sessions": len(dates),
+            "eligible_sessions": len(eligible_dates),
             "eligible_rows": len(eligible),
             "tickers": int(eligible.index.get_level_values("ticker").nunique()),
-            "first_eligible_date": str(dates[0]),
-            "last_eligible_date": str(dates[-1]),
+            "first_eligible_date": str(eligible_dates[0]),
+            "last_eligible_date": str(eligible_dates[-1]),
             "prediction_rows": {
                 "ridge": len(ridge),
                 "lightgbm": len(lightgbm),
