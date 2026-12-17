@@ -67,7 +67,7 @@ def main() -> int:
         output = Path(args.output)
     else:
         stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-        output = Path("data/processed/evaluations") / f"walk-forward-{stamp}.json"
+        output = Path(args.db).expanduser().parent / "evaluations" / f"walk-forward-{stamp}.json"
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(payload + "\n", encoding="utf-8")
     print(payload)
