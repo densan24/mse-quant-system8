@@ -37,9 +37,14 @@ def train_test_splits(dates: list, train_window: int = 756, purge: int = 20, int
             yield dates[start:end + 1], dates[s:min(s + interval, len(dates))]
         s += interval
 
-def walk_forward(df: pd.DataFrame, feats: list[str], fit_fn, train_window=756, purge=20, interval=20, h=20) -> pd.Series:
-    """fit_fn(train_df) -> object with .predict(X). Returns out-of-sample predictions."""
-    dates = sorted(df.index.get_level_values("date").unique())
+def walk_forward(df: pd.DataFrame, feats: list[str], fit_fn, train_window=756, purge=20, interval=20, h=20,
+                 calendar_dates: list | None = None) -> pd.Series:
+    """fit_fn(train_df) -> object with .predict(X). Returns out-of-sample predictions.
+
+    calendar_dates may include sessions with no eligible rows, so purge gaps are
+    measured against the market calendar rather than the filtered feature panel.
+    """
+    dates = sorted(calendar_dates if calendar_dates is not None else df.index.get_level_values("date").unique())
     preds = []
     for tr_d, te_d in train_test_splits(dates, train_window, purge, interval, h):
         tr = df[df.index.get_level_values("date").isin(tr_d)].dropna(subset=["y_z"])
